@@ -1,0 +1,22 @@
+{
+  "phase": "P00",
+  "status": "OPEN",
+  "items": [
+    {
+      "id": "P00-001",
+      "severity": "blocking",
+      "description": "El recibo CI firmado requiere una ejecución real de GitHub Actions sobre el commit publicado.",
+      "scope": "P00",
+      "owner": "CI",
+      "mitigation": "El workflow genera el recibo y verify_gate.py lo exige con --require-ci-receipt."
+    },
+    {
+      "id": "P00-002",
+      "severity": "non-blocking",
+      "description": "No hay todavía código de producto SaaS ni contrato OpenAPI que documentar.",
+      "scope": "future",
+      "owner": "product",
+      "mitigation": "No inventar API en P00; documentar cada contrato cuando se implemente."
+    }
+  ]
+}

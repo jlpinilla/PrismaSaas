@@ -1,0 +1,48 @@
+name: Phase gates
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install validation tools
+        run: python -m pip install pytest ruff mypy pip-audit
+      - name: Validate Python syntax and tests
+        run: |
+          python -m compileall -q tools tests
+          pytest -q
+          ruff check tools tests
+          mypy tools
+      - name: Dependency audit
+        run: pip-audit
+      - name: Secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create signed CI receipt
+        run: python tools/gates/create_ci_receipt.py --phase P00 --output "$RUNNER_TEMP/ci-receipt.json"
+      - name: Verify P00 gate
+        env:
+          CI_RECEIPT_PATH: ${{ runner.temp }}/ci-receipt.json
+        run: |
+          cp "$CI_RECEIPT_PATH" docs/gates/P00/ci-receipt.json
+          python tools/gates/verify_gate.py --phase P00 --strict --require-ci-receipt
+      - name: Upload gate evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: P00-gate-evidence
+          path: docs/gates/P00/ci-receipt.json
