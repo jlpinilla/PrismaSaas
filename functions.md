@@ -59,3 +59,13 @@ No se han creado workers, servicios ni repositorios de producto en P00.
 | `RateLimiter.allow` | `src/security_core/core.py` | Aplica límites por clave |
 | `FilePolicy.resolve` | `src/security_core/core.py` | Impide traversal y extensiones no permitidas |
 | `TenantScopedFactory.get` | `src/security_core/core.py` | Inyección de dependencias por tenant |
+
+## P06
+
+| Función | Módulo | Responsabilidad |
+|---|---|---|
+| `create_app` | `src/api/app.py` | Construye la API versionada y desactiva documentación en producción |
+| `parse_bearer` | `src/api/app.py` | Deriva el principal exclusivamente del token Bearer |
+| `tenant_principal` | `src/api/app.py` | Comprueba tenant y scope antes de acceder a recursos |
+| `WebhookDispatcher.sign` / `verify` | `src/api/webhooks.py` | Firma HMAC y evita replay por entrega |
+| `WebhookDispatcher.record_failure` | `src/api/webhooks.py` | Conserva fallos sanitizados en la DLQ |

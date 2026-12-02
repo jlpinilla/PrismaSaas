@@ -61,3 +61,13 @@ alcance de P00.
 | DI tenant-scoped | `TenantScopedFactory` | No crea servicios sin contexto |
 | Workers | `Worker` Protocol | Desacoplados de Qt y web |
 | Shell web | `web/src/App.tsx` | React semántico y responsive |
+
+## P06
+
+| Capacidad | Implementación reutilizada | Decisión |
+|---|---|---|
+| Autorización tenant-scoped | `TenantContext` de P01 y `SecurityContext` de P05 | Adaptar en dependencias FastAPI; el token es la única fuente de tenant |
+| Límites y correlación | `RateLimiter` y `new_correlation_id` de P05 | Reutilizar en middleware HTTP |
+| Jobs | `Worker` Protocol de P05 | Exponer solo contrato asíncrono e idempotente; no ejecutar trabajo largo en HTTP |
+| Webhooks | No existía entrega HTTP equivalente | Extraer una abstracción HMAC con antirreplay y DLQ |
+| Documentación de API | No existía contrato SaaS | Crear OpenAPI generado por FastAPI y validarlo en pruebas |

@@ -1,0 +1,14 @@
+{
+  "phase": "P06",
+  "status": "PASS",
+  "items": [
+    {
+      "id": "P06-001",
+      "severity": "non-blocking",
+      "description": "El parser Bearer y los almacenes de idempotencia, replay y DLQ son adaptadores en memoria para pruebas; falta conectarlos a OIDC y almacenamiento durable.",
+      "scope": "api-runtime",
+      "owner": "platform",
+      "mitigation": "Mantenerlos detrás de interfaces y bloquear el despliegue productivo hasta completar la integración."
+    }
+  ]
+}
