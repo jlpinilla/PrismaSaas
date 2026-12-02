@@ -20,13 +20,15 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install validation tools
-        run: python -m pip install pytest ruff mypy pip-audit
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install pytest ruff mypy pip-audit
       - name: Validate Python syntax and tests
         run: |
           python -m compileall -q tools tests
           pytest -q
           ruff check tools tests
-          mypy tools src
+          mypy tools src alembic
       - name: Dependency audit
         run: pip-audit --requirement requirements.txt
       - name: Secret scan
@@ -49,6 +51,14 @@ jobs:
         run: |
           cp "$CI_RECEIPT_PATH" docs/gates/P01/ci-receipt.json
           python tools/gates/verify_gate.py --phase P01 --strict --require-ci-receipt
+      - name: Create P02 CI receipt
+        run: python tools/gates/create_ci_receipt.py --phase P02 --output "$RUNNER_TEMP/p02-ci-receipt.json"
+      - name: Verify P02 gate
+        env:
+          CI_RECEIPT_PATH: ${{ runner.temp }}/p02-ci-receipt.json
+        run: |
+          cp "$CI_RECEIPT_PATH" docs/gates/P02/ci-receipt.json
+          python tools/gates/verify_gate.py --phase P02 --strict --require-ci-receipt
       - name: Upload gate evidence
         uses: actions/upload-artifact@v4
         with:
@@ -56,3 +66,4 @@ jobs:
           path: |
             docs/gates/P00/ci-receipt.json
             docs/gates/P01/ci-receipt.json
+            docs/gates/P02/ci-receipt.json

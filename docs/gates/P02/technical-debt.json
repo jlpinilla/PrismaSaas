@@ -1,0 +1,22 @@
+{
+  "phase": "P02",
+  "status": "PASS",
+  "items": [
+    {
+      "id": "P02-001",
+      "severity": "non-blocking",
+      "description": "No se ejecutó PostgreSQL real por falta de credenciales externas.",
+      "scope": "integration",
+      "owner": "platform",
+      "mitigation": "Se validan DDL, aprovisionamiento mediante conector inyectado y aislamiento con SQLite; la integración real queda pendiente."
+    },
+    {
+      "id": "P02-002",
+      "severity": "non-blocking",
+      "description": "Backups y eliminación segura requieren política operativa de producción.",
+      "scope": "operations",
+      "owner": "platform",
+      "mitigation": "Documentados como controles obligatorios antes de producción."
+    }
+  ]
+}

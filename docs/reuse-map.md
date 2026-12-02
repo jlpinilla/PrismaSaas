@@ -22,3 +22,12 @@ alcance de P00.
 | Workers de contraseñas | ADAPTAR | Migración posterior con tenant y auditoría |
 | Device-code/UI PySide6 | SUSTITUIR | Identidad web y API SaaS |
 | Wacom/NFC/PDF | ADAPTAR | Adaptadores aislados, no lógica duplicada |
+
+## P02
+
+| Capacidad | Implementación | Decisión |
+|---|---|---|
+| Contexto y membresía | `src/persistence/tenant_isolation.py` | Reutiliza `TenantContext` de P01 y lo deriva de claims |
+| Base de prueba segregada | `TenantStore` | Caracteriza conexiones y jobs sin compartir sesión |
+| PostgreSQL | `PostgresProvisioner` | Aprovisionamiento idempotente con conector inyectado |
+| Migración | `alembic/versions/0001_tenant_isolation.py` | Única fuente de DDL operativa inicial |

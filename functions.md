@@ -19,3 +19,13 @@ No se han creado workers, servicios ni repositorios de producto en P00.
 | `GraphDirectory.list_users` | `src/domain/contracts.py` | Contrato de directorio aislado |
 | `AssetInventory.list_assets` | `src/domain/contracts.py` | Contrato de inventario aislado |
 | `AuditSink.record` | `src/domain/contracts.py` | Contrato de auditoría mínima |
+
+## P02
+
+| Función | Módulo | Responsabilidad |
+|---|---|---|
+| `resolve_tenant_context` | `src/persistence/tenant_isolation.py` | Deriva el tenant desde claims y membresía |
+| `TenantStore.provision` | `src/persistence/tenant_isolation.py` | Provisiona conexión aislada idempotente |
+| `TenantStore.read_assets` | `src/persistence/tenant_isolation.py` | Lee datos solo del tenant |
+| `TenantStore.run_job` | `src/persistence/tenant_isolation.py` | Evita ejecutar jobs cruzados |
+| `PostgresProvisioner.provision` | `src/persistence/postgres_provisioning.py` | Crea rol y base PostgreSQL segregados |
