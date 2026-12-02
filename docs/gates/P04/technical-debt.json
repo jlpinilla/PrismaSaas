@@ -1,0 +1,14 @@
+{
+  "phase": "P04",
+  "status": "PASS",
+  "items": [
+    {
+      "id": "P04-001",
+      "severity": "non-blocking",
+      "description": "La UI visual completa queda pendiente de integrar en un frontend SaaS.",
+      "scope": "frontend",
+      "owner": "product",
+      "mitigation": "P04 define el modelo de vista y controles backend; la UI no puede sustituir autorización."
+    }
+  ]
+}

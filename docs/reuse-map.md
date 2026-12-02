@@ -41,3 +41,12 @@ alcance de P00.
 | OIDC | `OidcFlow` | Nueva implementación con state, nonce y PKCE |
 | Certificados | `CertificateVault` | Abstracción local de Vault/KMS; no expone secretos |
 | Activación | `OnboardingSession` | Estado explícito; no activa onboarding incompleto |
+
+## P04
+
+| Capacidad | Implementación | Decisión |
+|---|---|---|
+| Empresas y centros | `ControlPlane` | Mantener metadatos fuera de datos operativos |
+| Licencias | `LicensePlan` y `LicenseAssignment` | Comprobar módulo/cuota/vigencia en backend |
+| Salud de plataforma | `ControlPlane.health` | Exponer estado agregado, no secretos |
+| Break-glass | `BreakGlassApproval` | Aprobación separada, TTL y auditoría |

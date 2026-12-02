@@ -39,3 +39,13 @@ No se han creado workers, servicios ni repositorios de producto en P00.
 | `OidcFlow.start` / `validate_callback` | `src/onboarding/onboarding.py` | OIDC con state, nonce y PKCE |
 | `CertificateVault.register` | `src/onboarding/onboarding.py` | Guarda certificado y devuelve referencia |
 | `OnboardingSession.activate` | `src/onboarding/onboarding.py` | Impide activar un onboarding incompleto |
+
+## P04
+
+| Función | Módulo | Responsabilidad |
+|---|---|---|
+| `ControlPlane.create_company` | `src/control_plane/control_plane.py` | Alta de empresa sin datos operativos |
+| `ControlPlane.suspend_company` | `src/control_plane/control_plane.py` | Suspensión con auditoría |
+| `ControlPlane.check_license` | `src/control_plane/control_plane.py` | Comprobación backend de licencias |
+| `ControlPlane.health` | `src/control_plane/control_plane.py` | Estado agregado de plataforma |
+| `ControlPlane.request_break_glass` | `src/control_plane/control_plane.py` | Solicitud temporal auditable |
