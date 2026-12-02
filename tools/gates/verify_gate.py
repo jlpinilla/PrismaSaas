@@ -20,11 +20,11 @@ def _canonical_json(value: Any) -> bytes:
 
 
 def _sha256_file(path: Path) -> str:
-    """Calcula el SHA-256 de un archivo de evidencia."""
+    """Calcula el SHA-256 de una evidencia con saltos de línea normalizados."""
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
+            digest.update(chunk.replace(b"\r\n", b"\n"))
     return digest.hexdigest()
 
 
