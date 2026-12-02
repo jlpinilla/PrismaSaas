@@ -50,3 +50,14 @@ alcance de P00.
 | Licencias | `LicensePlan` y `LicenseAssignment` | Comprobar módulo/cuota/vigencia en backend |
 | Salud de plataforma | `ControlPlane.health` | Exponer estado agregado, no secretos |
 | Break-glass | `BreakGlassApproval` | Aprobación separada, TTL y auditoría |
+
+## P05
+
+| Capacidad | Implementación | Decisión |
+|---|---|---|
+| RBAC y ámbitos | `SecurityContext` | Denegación por defecto y recurso explícito |
+| Auditoría | `AuditService` | Correlation ID y metadatos mínimos |
+| Sesiones/archivos | `SessionCookiePolicy`, `FilePolicy` | Políticas centralizadas |
+| DI tenant-scoped | `TenantScopedFactory` | No crea servicios sin contexto |
+| Workers | `Worker` Protocol | Desacoplados de Qt y web |
+| Shell web | `web/src/App.tsx` | React semántico y responsive |

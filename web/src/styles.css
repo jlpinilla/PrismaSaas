@@ -1,0 +1,11 @@
+:root { color-scheme: light; font-family: system-ui, sans-serif; }
+body { margin: 0; background: #f5f7fb; color: #172033; }
+.admin-shell { max-width: 72rem; margin: auto; padding: 1rem; }
+.admin-header, nav, .context-panel { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
+.admin-header { justify-content: space-between; }
+nav { border-block: 1px solid #d5dbea; padding: .75rem 0; }
+.role-badge { border-radius: 999px; background: #e7efff; padding: .35rem .7rem; }
+table { width: 100%; margin-top: 1rem; border-collapse: collapse; background: white; }
+th, td { padding: .75rem; border-bottom: 1px solid #d5dbea; text-align: left; }
+input, select { min-height: 2.5rem; padding: .25rem .5rem; }
+@media (max-width: 42rem) { .admin-shell { padding: .75rem; } table { display: block; overflow-x: auto; } }

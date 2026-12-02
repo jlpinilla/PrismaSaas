@@ -75,6 +75,18 @@ jobs:
         run: |
           cp "$CI_RECEIPT_PATH" docs/gates/P04/ci-receipt.json
           python tools/gates/verify_gate.py --phase P04 --strict --require-ci-receipt
+      - name: Validate React shell
+        run: |
+          npm install --prefix web
+          npm run typecheck --prefix web
+      - name: Create P05 CI receipt
+        run: python tools/gates/create_ci_receipt.py --phase P05 --output "$RUNNER_TEMP/p05-ci-receipt.json"
+      - name: Verify P05 gate
+        env:
+          CI_RECEIPT_PATH: ${{ runner.temp }}/p05-ci-receipt.json
+        run: |
+          cp "$CI_RECEIPT_PATH" docs/gates/P05/ci-receipt.json
+          python tools/gates/verify_gate.py --phase P05 --strict --require-ci-receipt
       - name: Upload gate evidence
         uses: actions/upload-artifact@v4
         with:
@@ -85,3 +97,4 @@ jobs:
             docs/gates/P02/ci-receipt.json
             docs/gates/P03/ci-receipt.json
             docs/gates/P04/ci-receipt.json
+            docs/gates/P05/ci-receipt.json

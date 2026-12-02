@@ -49,3 +49,13 @@ No se han creado workers, servicios ni repositorios de producto en P00.
 | `ControlPlane.check_license` | `src/control_plane/control_plane.py` | Comprobación backend de licencias |
 | `ControlPlane.health` | `src/control_plane/control_plane.py` | Estado agregado de plataforma |
 | `ControlPlane.request_break_glass` | `src/control_plane/control_plane.py` | Solicitud temporal auditable |
+
+## P05
+
+| Función | Módulo | Responsabilidad |
+|---|---|---|
+| `SecurityContext.require` | `src/security_core/core.py` | Autoriza tenant, centro, permiso y recurso |
+| `AuditService.record` | `src/security_core/core.py` | Audita sin datos sensibles |
+| `RateLimiter.allow` | `src/security_core/core.py` | Aplica límites por clave |
+| `FilePolicy.resolve` | `src/security_core/core.py` | Impide traversal y extensiones no permitidas |
+| `TenantScopedFactory.get` | `src/security_core/core.py` | Inyección de dependencias por tenant |
