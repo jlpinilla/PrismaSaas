@@ -31,3 +31,13 @@ alcance de P00.
 | Base de prueba segregada | `TenantStore` | Caracteriza conexiones y jobs sin compartir sesión |
 | PostgreSQL | `PostgresProvisioner` | Aprovisionamiento idempotente con conector inyectado |
 | Migración | `alembic/versions/0001_tenant_isolation.py` | Única fuente de DDL operativa inicial |
+
+## P03
+
+| Capacidad | Implementación | Decisión |
+|---|---|---|
+| Invitaciones | `InvitationStore` | Nueva implementación con hash, TTL, revocación y un uso |
+| MFA | `MfaService` | Nueva implementación con canal verificado y límite de intentos |
+| OIDC | `OidcFlow` | Nueva implementación con state, nonce y PKCE |
+| Certificados | `CertificateVault` | Abstracción local de Vault/KMS; no expone secretos |
+| Activación | `OnboardingSession` | Estado explícito; no activa onboarding incompleto |

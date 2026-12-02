@@ -29,3 +29,13 @@ No se han creado workers, servicios ni repositorios de producto en P00.
 | `TenantStore.read_assets` | `src/persistence/tenant_isolation.py` | Lee datos solo del tenant |
 | `TenantStore.run_job` | `src/persistence/tenant_isolation.py` | Evita ejecutar jobs cruzados |
 | `PostgresProvisioner.provision` | `src/persistence/postgres_provisioning.py` | Crea rol y base PostgreSQL segregados |
+
+## P03
+
+| Función | Módulo | Responsabilidad |
+|---|---|---|
+| `InvitationStore.create` / `consume` | `src/onboarding/onboarding.py` | Invitación HTTPS temporal de un uso |
+| `MfaService.issue` / `verify` | `src/onboarding/onboarding.py` | Reto MFA con antiabuso |
+| `OidcFlow.start` / `validate_callback` | `src/onboarding/onboarding.py` | OIDC con state, nonce y PKCE |
+| `CertificateVault.register` | `src/onboarding/onboarding.py` | Guarda certificado y devuelve referencia |
+| `OnboardingSession.activate` | `src/onboarding/onboarding.py` | Impide activar un onboarding incompleto |

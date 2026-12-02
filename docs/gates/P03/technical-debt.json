@@ -1,0 +1,14 @@
+{
+  "phase": "P03",
+  "status": "PASS",
+  "items": [
+    {
+      "id": "P03-001",
+      "severity": "non-blocking",
+      "description": "Entra ID, Vault/KMS y Graph reales requieren credenciales y aprobación externa.",
+      "scope": "integration",
+      "owner": "identity",
+      "mitigation": "Se validan localmente contratos, estados y errores; no se activa ningún tenant real."
+    }
+  ]
+}
