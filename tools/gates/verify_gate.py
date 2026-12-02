@@ -102,14 +102,14 @@ def validate_gate(root: Path, phase: str, strict: bool, require_ci_receipt: bool
             if not isinstance(expected_hash, str) or _sha256_file(evidence_path) != expected_hash:
                 errors.append(f"Hash inválido en la evidencia: {item['path']}")
 
-    receipt_path_value = os.environ.get("CI_RECEIPT_PATH") or manifest.get("ci_receipt")
-    receipt_path = (
-        Path(receipt_path_value)
-        if os.environ.get("CI_RECEIPT_PATH")
-        else root / receipt_path_value
-        if isinstance(receipt_path_value, str)
-        else None
-    )
+    receipt_override = os.environ.get("CI_RECEIPT_PATH")
+    receipt_path_value = receipt_override or manifest.get("ci_receipt")
+    if receipt_override:
+        receipt_path: Path | None = Path(receipt_override)
+    elif isinstance(receipt_path_value, str):
+        receipt_path = root / receipt_path_value
+    else:
+        receipt_path = None
     if require_ci_receipt:
         if receipt_path is None or not receipt_path.is_file():
             errors.append("Falta el recibo CI requerido.")
