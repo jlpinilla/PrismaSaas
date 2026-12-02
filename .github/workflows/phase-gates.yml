@@ -26,7 +26,7 @@ jobs:
           python -m compileall -q tools tests
           pytest -q
           ruff check tools tests
-          mypy tools
+          mypy tools src
       - name: Dependency audit
         run: pip-audit --requirement requirements.txt
       - name: Secret scan
@@ -41,8 +41,18 @@ jobs:
         run: |
           cp "$CI_RECEIPT_PATH" docs/gates/P00/ci-receipt.json
           python tools/gates/verify_gate.py --phase P00 --strict --require-ci-receipt
+      - name: Create P01 CI receipt
+        run: python tools/gates/create_ci_receipt.py --phase P01 --output "$RUNNER_TEMP/p01-ci-receipt.json"
+      - name: Verify P01 gate
+        env:
+          CI_RECEIPT_PATH: ${{ runner.temp }}/p01-ci-receipt.json
+        run: |
+          cp "$CI_RECEIPT_PATH" docs/gates/P01/ci-receipt.json
+          python tools/gates/verify_gate.py --phase P01 --strict --require-ci-receipt
       - name: Upload gate evidence
         uses: actions/upload-artifact@v4
         with:
-          name: P00-gate-evidence
-          path: docs/gates/P00/ci-receipt.json
+          name: gate-evidence
+          path: |
+            docs/gates/P00/ci-receipt.json
+            docs/gates/P01/ci-receipt.json

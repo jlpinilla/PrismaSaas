@@ -1,0 +1,22 @@
+{
+  "phase": "P01",
+  "status": "PASS",
+  "items": [
+    {
+      "id": "P01-001",
+      "severity": "non-blocking",
+      "description": "Las credenciales y aprobaciones de Graph, GLPI, Alexia, Exchange, SMTP, Teams, Wacom y NFC no están disponibles en P01.",
+      "scope": "future-adapters",
+      "owner": "integration",
+      "mitigation": "No se implementan adaptadores de red; cada integración requerirá pruebas y secretos gestionados."
+    },
+    {
+      "id": "P01-002",
+      "severity": "non-blocking",
+      "description": "No existe todavía contrato OpenAPI ni persistencia SaaS.",
+      "scope": "future-api",
+      "owner": "platform",
+      "mitigation": "Los contratos de dominio se mantienen independientes de transporte y almacenamiento."
+    }
+  ]
+}
