@@ -1,10 +1,10 @@
 {
   "phase": "P00",
-  "status": "BLOCKED",
+  "status": "CLOSED",
   "items": [
     {
       "id": "P00-001",
-      "severity": "blocking",
+      "severity": "resolved",
       "description": "El recibo CI firmado requiere una ejecución real de GitHub Actions sobre el commit publicado.",
       "scope": "P00",
       "owner": "CI",

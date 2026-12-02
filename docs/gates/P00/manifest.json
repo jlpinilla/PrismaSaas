@@ -1,6 +1,6 @@
 {
   "phase": "P00",
-  "status": "BLOCKED",
+  "status": "PASS",
   "commit": "$GIT_HEAD",
   "branch": "$GIT_BRANCH",
   "evidence": [
@@ -10,11 +10,11 @@
     },
     {
       "path": "docs/gates/P00/technical-debt.json",
-      "sha256": "db33e15d0de2a6e7186f701be2ccde4b0763d002afedda659311fca9bb997d4e"
+      "sha256": "0d2ba4dc61463f71908e1aa77588aece36331a8661c896d7e741b415add11a84"
     },
     {
       "path": "docs/gates/P00/closure.md",
-      "sha256": "dd1d57032abaea76bb5fba228d0669098e3bab8a78d955f614605ffa0e5d85e1"
+      "sha256": "fbe7c78d4d66b168707e55a0b5f283b62fe174ad8616fec552f801d4deaa897a"
     }
   ],
   "ci_receipt": "docs/gates/P00/ci-receipt.json",
@@ -22,5 +22,5 @@
     "automated": true,
     "ci_required": true
   },
-  "manifest_hash": "ff18848257143915c1d128f51b9983640fbd40d2161dc5008d11067221505c50"
+  "manifest_hash": "b83fdb6c9c2665533c61ed6762386accbd8dc2c877b3188a5dbc2ff5fbf8f6b1"
 }

@@ -2,13 +2,12 @@
 
 ## Estado
 
-**BLOCKED**.
+**PASS**.
 
 ## Motivo
 
-La implementación y la validación local de P00 están completas, pero GitHub
-Actions no ha emitido ningún recibo CI para el commit `aff7f77`. La regla R1.9
-impide convertir una validación local en PASS de fase.
+La implementación y la validación de P00 están completas. GitHub Actions
+validó el commit `ea5dd57` y generó el recibo CI requerido.
 
 ## Validaciones realizadas
 
@@ -17,7 +16,8 @@ impide convertir una validación local en PASS de fase.
 - mypy: superado.
 - Compilación Python y JSON: superadas.
 - Verificador local con recibo temporal: `PASS P00`.
-- Estado remoto comprobado: workflow activo, cero ejecuciones registradas.
+- CI: tests, Ruff, mypy, auditoría de dependencias, escaneo de secretos y
+  verificación del gate superados.
 
-No se inicia P01 hasta disponer de una ejecución CI válida para el commit
-exacto evaluado.
+P01 puede iniciarse únicamente sobre el commit que vuelva a ser validado por
+CI después de este cierre.
