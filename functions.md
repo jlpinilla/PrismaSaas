@@ -110,3 +110,13 @@ No se han creado workers, servicios ni repositorios de producto en P00.
 | `AssetService.assign` | `src/assets/assets.py` | Actualiza asignaciones, verifica readback y expone parciales |
 | `AssetService.sync` | `src/assets/assets.py` | Reconcilia datos inconsistentes sin copia maestra |
 | Rutas de assets e incidencias | `src/api/app.py` | Publica contratos REST v1 tenant-scoped |
+
+## P11
+
+| Función | Módulo | Responsabilidad |
+|---|---|---|
+| `MovementService.create` | `src/assets/movements.py` | Coordina GLPI, custodia, accesorios, incidencias y documento |
+| `MovementService.open_signature` / `complete_signature` | `src/assets/movements.py` | Gestiona sesiones breves y captura handwritten |
+| `PrivateDocumentStore.put` / `get` | `src/assets/movements.py` | Versiona documentos privados y hashes por tenant |
+| `MovementService.complete_with_wacom` | `src/assets/movements.py` | Usa agente local aprobado sin puertos públicos |
+| Rutas de movimientos, firmas y documentos | `src/api/app.py` | Expone contratos REST v1 con permisos y caducidad |

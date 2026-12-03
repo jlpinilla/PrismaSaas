@@ -1,0 +1,14 @@
+{
+  "phase": "P11",
+  "status": "non-blocking",
+  "items": [
+    {
+      "id": "P11-001",
+      "severity": "non-blocking",
+      "description": "El almacenamiento durable privado, proveedor cualificado y agente Wacom productivos requieren integración externa.",
+      "scope": "external-integration",
+      "owner": "platform",
+      "mitigation": "Validar interfaces con tenant MVP y conservar clasificación handwritten hasta disponer de proveedor cualificado."
+    }
+  ]
+}

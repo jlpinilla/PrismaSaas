@@ -94,13 +94,15 @@ class AssetService:
         serial = str(item.get("serial", "")).strip()
         if not asset_id or not serial:
             raise ValueError("activo GLPI inconsistente")
+        center_value = item.get("center_id")
+        user_value = item.get("user_id")
         return AssetRecord(
             asset_id,
             tenant_id,
             serial,
             str(item.get("name", "")).strip(),
-            str(item.get("center_id", "")).strip() or None,
-            str(item.get("user_id", "")).strip() or None,
+            str(center_value).strip() if center_value is not None and str(center_value).strip() else None,
+            str(user_value).strip() if user_value is not None and str(user_value).strip() else None,
             str(item.get("state", "unknown")).strip() or "unknown",
             dict(item),
         )
@@ -195,6 +197,54 @@ class AssetService:
                 return {"asset_id": asset_id, "status": "partial", "steps": steps}
             self.audit.record(context, "asset.assigned", asset_id, correlation_id)
             return {"asset_id": asset_id, "status": "completed", "steps": steps}
+
+    def transition(
+        self,
+        context: SecurityContext,
+        asset_id: str,
+        *,
+        user_id: str | None,
+        center_id: str,
+        state: str,
+        correlation_id: str,
+    ) -> dict[str, Any]:
+        """Actualiza estado/custodia en GLPI y exige lectura posterior."""
+        self._authorize(context, "assets:write", center_id)
+        if context.center_id is not None and center_id != context.center_id:
+            raise PermissionError("centro no autorizado")
+        key = (context.tenant.tenant_id, asset_id)
+        lock = self._locks.setdefault(key, threading.Lock())
+        with lock:
+            current = self.get(context, asset_id, correlation_id)
+            if (
+                current["user_id"] == user_id
+                and current["center_id"] == center_id
+                and current["state"] == state
+            ):
+                return {"status": "completed", "steps": [{"name": "already_reconciled", "status": "completed"}]}
+            steps = [{"name": "validated", "status": "completed"}]
+            client = self._client(context.tenant.tenant_id)
+            try:
+                client.request(
+                    "PUT",
+                    f"/Computer/{asset_id}",
+                    {"user_id": user_id, "center_id": center_id, "state": state},
+                )
+                steps.append({"name": "glpi_update", "status": "completed"})
+                verified = self._normalize(client.request("GET", f"/Computer/{asset_id}"), context.tenant.tenant_id)
+                if (
+                    verified.user_id != user_id
+                    or verified.center_id != center_id
+                    or verified.state != state
+                ):
+                    steps.append({"name": "readback", "status": "failed:inconsistent"})
+                    return {"status": "partial", "steps": steps}
+                steps.append({"name": "readback", "status": "completed"})
+            except GlpiOperationError as error:
+                steps.append({"name": "glpi_update", "status": f"failed:{error.status_code}"})
+                return {"status": "partial", "steps": steps}
+            self.audit.record(context, "asset.transitioned", asset_id, correlation_id)
+            return {"status": "completed", "steps": steps}
 
     def incidents(self, context: SecurityContext, asset_id: str, correlation_id: str) -> dict[str, Any]:
         asset = self.get(context, asset_id, correlation_id)

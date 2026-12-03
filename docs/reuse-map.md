@@ -109,3 +109,12 @@ alcance de P00.
 | Inventario | `AssetService` y `GlpiClient` | GLPI es fuente de verdad; no se crea inventario maestro paralelo |
 | Seguridad | `SecurityContext`, `ControlPlane` y `AuditService` | Aplicar tenant, centro, licencia y auditoría mínima |
 | Reconciliación | `AssetService.sync` | Idempotencia y errores parciales explícitos |
+
+## P11
+
+| Capacidad | Implementación reutilizada | Decisión |
+|---|---|---|
+| Custodia | `AssetService.transition` de P10 | Confirmar GLPI y lectura posterior antes del documento |
+| PDF y hashes | `PrivateDocumentStore` y generador puro | Versionar bytes privados sin rutas públicas ni Qt |
+| Firma web/Wacom | `LocalWacomAgent` y sesiones breves | Distinguir handwritten de qualified; Wacom queda detrás de agente local |
+| Autorización | `SecurityContext` y `AuditService` | Tenant/centro/permisos y auditoría sin payload sensible |

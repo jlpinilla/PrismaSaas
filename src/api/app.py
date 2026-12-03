@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
 import secrets
@@ -16,7 +17,17 @@ from pydantic import BaseModel
 from starlette.responses import Response
 
 from src.assets.assets import AssetService, GlpiOperationError, InMemoryGlpiClient, TenantGlpiFactory
-from src.assets.models import AssetAssignmentRequest, AssetIncidentRequest, AssetSearchResponse, AssetSyncResponse
+from src.assets.models import (
+    AssetAssignmentRequest,
+    AssetIncidentRequest,
+    AssetMovementRequest,
+    AssetSearchResponse,
+    AssetSyncResponse,
+    DocumentResponse,
+    SignatureCompleteRequest,
+    SignatureSessionResponse,
+)
+from src.assets.movements import MovementRecord, MovementService, PrivateDocumentStore
 from src.control_plane.control_plane import ControlPlane, LicenseAssignment, LicensePlan
 from src.domain.contracts import TenantContext
 from src.security_core.core import AuditService, RateLimiter, SecurityContext, new_correlation_id
@@ -85,6 +96,7 @@ def create_app(
     staff_service: StaffService | None = None,
     retirement_service: StaffRetirementService | None = None,
     asset_service: AssetService | None = None,
+    movement_service: MovementService | None = None,
 ) -> FastAPI:
     """Crea la aplicación con documentación desactivable en producción."""
     app = FastAPI(
@@ -101,6 +113,11 @@ def create_app(
         configured_staff_service.audit,
     )
     configured_asset_service = asset_service or _local_asset_service()
+    configured_movement_service = movement_service or MovementService(
+        configured_asset_service,
+        PrivateDocumentStore(),
+        AuditService(),
+    )
     notifier = InMemorySecureNotifier()
     exporter = StaffExporter()
 
@@ -197,6 +214,138 @@ def create_app(
         if not current.platform or "platform:read" not in current.scopes:
             raise HTTPException(status_code=403, detail="scope de plataforma requerido")
         return {"status": "ok", "timestamp": int(time.time())}
+
+    def movement_response(record: MovementRecord) -> dict[str, object]:
+        """Serializa custodia sin incluir contenido de documentos."""
+        return {
+            "movement_id": record.movement_id,
+            "asset_id": record.asset_id,
+            "movement_type": record.movement_type,
+            "user_id": record.user_id,
+            "center_id": record.center_id,
+            "accessories": list(record.accessories),
+            "incident_ids": list(record.incident_ids),
+            "state": record.state,
+            "steps": record.steps,
+            "document_id": record.document_id,
+            "signature_session_id": record.signature_session_id,
+            "signature_kind": record.signature_kind,
+        }
+
+    @app.post("/api/v1/asset-movements")
+    def create_asset_movement(
+        body: AssetMovementRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Confirma GLPI antes de crear el documento de custodia."""
+        try:
+            record = configured_movement_service.create(
+                context,
+                asset_id=body.asset_id,
+                movement_type=body.movement_type,
+                user_id=body.user_id,
+                center_id=body.center_id,
+                accessories=body.accessories,
+                incident_ids=body.incident_ids,
+                correlation_id=request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+        except (PermissionError, ValueError) as error:
+            raise HTTPException(
+                status_code=403 if isinstance(error, PermissionError) else 409,
+                detail=str(error),
+            ) from error
+        except GlpiOperationError as error:
+            raise HTTPException(
+                status_code=502 if error.status_code >= 500 else error.status_code,
+                detail=str(error),
+            ) from error
+        return movement_response(record)
+
+    @app.get("/api/v1/asset-movements/{movement_id}")
+    def get_asset_movement(
+        movement_id: str,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Consulta el estado de custodia dentro del tenant."""
+        try:
+            record = configured_movement_service.get(
+                context, movement_id, request.headers.get("X-Correlation-ID", new_correlation_id())
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return movement_response(record)
+
+    @app.post("/api/v1/asset-movements/{movement_id}/signatures")
+    def open_movement_signature(
+        movement_id: str,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> SignatureSessionResponse:
+        """Abre una sesión de firma de corta duración y uso único."""
+        try:
+            session_id, token, expires_at = configured_movement_service.open_signature(
+                context, movement_id, request.headers.get("X-Correlation-ID", new_correlation_id())
+            )
+        except (PermissionError, ValueError) as error:
+            raise HTTPException(
+                status_code=403 if isinstance(error, PermissionError) else 409,
+                detail=str(error),
+            ) from error
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return SignatureSessionResponse(session_id=session_id, token=token, expires_at=expires_at.isoformat())
+
+    @app.post("/api/v1/signatures/{session_id}/complete")
+    def complete_movement_signature(
+        session_id: str,
+        body: SignatureCompleteRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Finaliza captura manuscrita; la firma cualificada requiere proveedor externo."""
+        try:
+            record = configured_movement_service.complete_signature(
+                context,
+                session_id,
+                body.token,
+                signature_kind=body.signature_kind,
+                signature_png_base64=body.signature_png_base64,
+                correlation_id=request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+        except NotImplementedError as error:
+            raise HTTPException(status_code=501, detail=str(error)) from error
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        return movement_response(record)
+
+    @app.get("/api/v1/documents/{document_id}", response_model=DocumentResponse)
+    def get_asset_document(
+        document_id: str,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> DocumentResponse:
+        """Descarga bytes privados solo con permiso documental del tenant."""
+        try:
+            document = configured_movement_service.document(context, document_id)
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return DocumentResponse(
+            document_id=document.document_id,
+            movement_id=document.movement_id,
+            version=document.version,
+            kind=document.kind,
+            content_hash=document.content_hash,
+            content_base64=base64.b64encode(document.content).decode("ascii"),
+        )
 
     @app.get("/api/v1/assets", response_model=AssetSearchResponse)
     def list_assets(
