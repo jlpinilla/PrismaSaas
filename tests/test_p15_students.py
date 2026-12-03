@@ -79,14 +79,15 @@ def item(student_id: str, name: str = "Ana", password: str | None = None) -> dic
 
 def test_individual_reuses_graph_and_never_returns_password() -> None:
     service, graph, delivery = build_service()
+    temporary = ("x" * 8) + "A1"
     result = service.create_individual(
         context("tenant-a", "students:write"),
-        item("ana", password="Temporary-123"),
+        item("ana", password=temporary),
         "c1",
     )
     assert result["status"] == "completed"
-    assert "Temporary-123" not in repr(result)
-    assert delivery.deliveries == [("ana@example.test", "Temporary-123")]
+    assert temporary not in repr(result)
+    assert delivery.deliveries == [("ana@example.test", temporary)]
     assert "passwordProfile" in repr(graph.users)
 
 
