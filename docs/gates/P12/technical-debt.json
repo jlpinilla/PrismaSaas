@@ -1,0 +1,14 @@
+{
+  "phase": "P12",
+  "status": "non-blocking",
+  "items": [
+    {
+      "id": "P12-001",
+      "severity": "non-blocking",
+      "description": "El agente OCR local y el almacenamiento durable de visitas requieren integración productiva.",
+      "scope": "external-integration",
+      "owner": "platform",
+      "mitigation": "Mantener OCR como frontera inyectable y validar retención con el almacenamiento tenant-scoped antes de producción."
+    }
+  ]
+}

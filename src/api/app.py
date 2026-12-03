@@ -51,6 +51,8 @@ from src.staff.staff import (
     StaffService,
     UsersService,
 )
+from src.visits.models import OcrPreviewRequest, VisitCheckoutRequest, VisitCreateRequest, VisitListResponse
+from src.visits.service import VisitService
 
 
 @dataclass(frozen=True)
@@ -97,6 +99,7 @@ def create_app(
     retirement_service: StaffRetirementService | None = None,
     asset_service: AssetService | None = None,
     movement_service: MovementService | None = None,
+    visit_service: VisitService | None = None,
 ) -> FastAPI:
     """Crea la aplicación con documentación desactivable en producción."""
     app = FastAPI(
@@ -118,6 +121,7 @@ def create_app(
         PrivateDocumentStore(),
         AuditService(),
     )
+    configured_visit_service = visit_service or _local_visit_service()
     notifier = InMemorySecureNotifier()
     exporter = StaffExporter()
 
@@ -181,6 +185,108 @@ def create_app(
             None,
             current.scopes,
         )
+
+    @app.post("/api/v1/visits", status_code=status.HTTP_201_CREATED)
+    def create_visit(
+        body: VisitCreateRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Registra una entrada y ocupa la tarjeta de forma atómica."""
+        try:
+            record = configured_visit_service.create(
+                context,
+                visitor_name=body.visitor_name,
+                identity_document=body.identity_document,
+                identity_type=body.identity_type,
+                host_id=body.host_id,
+                reason=body.reason,
+                center_id=body.center_id,
+                card_id=body.card_id,
+                correlation_id=request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        return configured_visit_service._public(record)
+
+    @app.get("/api/v1/visits", response_model=VisitListResponse)
+    def list_visits(
+        center_id: str | None = None,
+        state: str | None = None,
+        limit: int = 50,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> VisitListResponse:
+        """Lista visitas bajo paginación y aislamiento de centro."""
+        try:
+            items = configured_visit_service.list(context, center_id=center_id, state=state, limit=limit)
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        return VisitListResponse(items=items, total=len(items))
+
+    @app.get("/api/v1/visits/export")
+    def export_visits(
+        center_id: str | None = None,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> Response:
+        """Exporta solo campos minimizados y autorizados."""
+        try:
+            content = configured_visit_service.export_csv(context, center_id)
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        return Response(
+            content,
+            media_type="text/csv",
+            headers={"Content-Disposition": "attachment; filename=visits.csv"},
+        )
+
+    @app.get("/api/v1/visits/{visit_id}")
+    def get_visit(
+        visit_id: str,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Devuelve una visita sin identidad documental en claro."""
+        try:
+            return configured_visit_service.get(context, visit_id)
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @app.post("/api/v1/visits/{visit_id}/checkout")
+    def checkout_visit(
+        visit_id: str,
+        body: VisitCheckoutRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Registra salida y libera la tarjeta solo si ambos estados son consistentes."""
+        try:
+            record = configured_visit_service.checkout(
+                context,
+                visit_id,
+                body.card_id,
+                request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        return configured_visit_service._public(record)
+
+    @app.post("/api/v1/visits/ocr-preview")
+    def preview_visit_ocr(
+        body: OcrPreviewRequest,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, str]:
+        """Previsualiza OCR sin almacenar el texto recibido."""
+        try:
+            return configured_visit_service.ocr_preview(context, body.ocr_text)
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
 
     @app.get("/api/v1/tenants/{tenant_id}/resources/{resource_id}", response_model=ResourceResponse)
     def read_resource(
@@ -848,6 +954,20 @@ def _local_asset_service() -> AssetService:
         ]
     )
     return AssetService(TenantGlpiFactory({"tenant-a": glpi}), plane, AuditService())
+
+
+def _local_visit_service() -> VisitService:
+    """Crea un servicio local explícito para pruebas y desarrollo."""
+    plane = ControlPlane()
+    plane.create_company("tenant-a", "Tenant A")
+    plane.assign_license(
+        LicenseAssignment(
+            "tenant-a",
+            LicensePlan("visits-local", frozenset({"visits"}), {"visits": 100}),
+            time.time() + 3600,
+        )
+    )
+    return VisitService(plane, AuditService(), centers={"tenant-a": {"center-1"}})
 
 
 app = create_app(production=os.getenv("PRISMASAAS_ENV") == "production")
