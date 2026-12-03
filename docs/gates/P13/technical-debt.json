@@ -1,0 +1,14 @@
+{
+  "phase": "P13",
+  "status": "non-blocking",
+  "items": [
+    {
+      "id": "P13-001",
+      "severity": "non-blocking",
+      "description": "El agente lector y la clave HMAC productiva requieren integración con el proveedor de secretos.",
+      "scope": "external-integration",
+      "owner": "platform",
+      "mitigation": "Mantener NfcReader inyectable y sustituir la clave local de pruebas por KMS/Vault antes de producción."
+    }
+  ]
+}

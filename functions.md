@@ -120,3 +120,22 @@ No se han creado workers, servicios ni repositorios de producto en P00.
 | `PrivateDocumentStore.put` / `get` | `src/assets/movements.py` | Versiona documentos privados y hashes por tenant |
 | `MovementService.complete_with_wacom` | `src/assets/movements.py` | Usa agente local aprobado sin puertos públicos |
 | Rutas de movimientos, firmas y documentos | `src/api/app.py` | Expone contratos REST v1 con permisos y caducidad |
+
+## P12
+
+| Función | Módulo | Responsabilidad |
+|---|---|---|
+| `VisitService.create` / `checkout` | `src/visits/service.py` | Registra entradas y salidas con tarjeta y bloqueo atómico |
+| `VisitService.overdue` / `purge_expired` | `src/visits/service.py` | Detecta permanencias excesivas y aplica retención |
+| `VisitService.ocr_preview` | `src/visits/service.py` | Previsualiza OCR sin persistir documentos |
+| Rutas de visitas | `src/api/app.py` | Publica altas, salidas, listados, exportación y OCR |
+
+## P13
+
+| Función | Módulo | Responsabilidad |
+|---|---|---|
+| `NfcService.register` / `read` | `src/nfc/service.py` | Catálogo NFC con HMAC por tenant y lectura no autenticadora |
+| `NfcService.assign` / `unassign` | `src/nfc/service.py` | Asocia empleados con locks y sincronización Graph opcional |
+| `NfcService.set_state` | `src/nfc/service.py` | Aplica estados Libre, Ocupada, Baja, Bloqueada y Extraviada |
+| `NfcService.read_from_agent` | `src/nfc/service.py` | Frontera inyectable para agente local y errores auditados |
+| Rutas NFC | `src/api/app.py` | Publica catálogo, lector, asociaciones y estados |

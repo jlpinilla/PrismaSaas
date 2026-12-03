@@ -118,3 +118,21 @@ alcance de P00.
 | PDF y hashes | `PrivateDocumentStore` y generador puro | Versionar bytes privados sin rutas públicas ni Qt |
 | Firma web/Wacom | `LocalWacomAgent` y sesiones breves | Distinguir handwritten de qualified; Wacom queda detrás de agente local |
 | Autorización | `SecurityContext` y `AuditService` | Tenant/centro/permisos y auditoría sin payload sensible |
+
+## P12
+
+| Capacidad | Implementación | Decisión |
+|---|---|---|
+| Visitas y tarjetas de recepción | `VisitService` de `src/visits/service.py` | Reutilizar locks, estados y minimización del módulo de visitas |
+| Retención y alertas | `VisitService.overdue` / `purge_expired` | Extraer tareas puras/reutilizables sin almacenar documentos |
+| OCR | `OcrAgent` y `VisitService.ocr_preview` | Mantener agente local opcional y OCR efímero |
+
+## P13
+
+| Capacidad | Implementación | Decisión |
+|---|---|---|
+| Catálogo y estados NFC | `NfcService` de `src/nfc/service.py` | Nueva fachada tenant-scoped, sin UID en claro |
+| HMAC de identificadores | `hmac.new` con clave por tenant | Evitar UID como autenticación y prevenir clonación lógica |
+| Asociaciones Entra | `UsersService.update_user` de P07/P08 | Reutilizar una única llamada Graph; sincronización opt-in |
+| Agente lector | `NfcReader` Protocol | Frontera local inyectable, sin puertos públicos ni secretos |
+| Seguridad y auditoría | `SecurityContext`, `ControlPlane`, `AuditService` | Mantener permisos, licencia, centro y trazabilidad mínima |

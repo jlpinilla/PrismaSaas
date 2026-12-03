@@ -30,6 +30,14 @@ from src.assets.models import (
 from src.assets.movements import MovementRecord, MovementService, PrivateDocumentStore
 from src.control_plane.control_plane import ControlPlane, LicenseAssignment, LicensePlan
 from src.domain.contracts import TenantContext
+from src.nfc.models import (
+    NfcAssignmentRequest,
+    NfcCardCreateRequest,
+    NfcCardListResponse,
+    NfcCardStateRequest,
+    NfcReaderRequest,
+)
+from src.nfc.service import NfcService
 from src.security_core.core import AuditService, RateLimiter, SecurityContext, new_correlation_id
 from src.staff.dashboard import StaffExporter, calculate_panel
 from src.staff.models import (
@@ -100,6 +108,7 @@ def create_app(
     asset_service: AssetService | None = None,
     movement_service: MovementService | None = None,
     visit_service: VisitService | None = None,
+    nfc_service: NfcService | None = None,
 ) -> FastAPI:
     """Crea la aplicación con documentación desactivable en producción."""
     app = FastAPI(
@@ -122,6 +131,7 @@ def create_app(
         AuditService(),
     )
     configured_visit_service = visit_service or _local_visit_service()
+    configured_nfc_service = nfc_service or _local_nfc_service(configured_staff_service.users)
     notifier = InMemorySecureNotifier()
     exporter = StaffExporter()
 
@@ -287,6 +297,126 @@ def create_app(
             return configured_visit_service.ocr_preview(context, body.ocr_text)
         except PermissionError as error:
             raise HTTPException(status_code=403, detail=str(error)) from error
+
+    @app.post("/api/v1/nfc-cards", status_code=status.HTTP_201_CREATED)
+    def register_nfc_card(
+        body: NfcCardCreateRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Registra una tarjeta sin persistir el UID ni exponerlo en la respuesta."""
+        try:
+            card = configured_nfc_service.register(
+                context,
+                body.uid,
+                body.center_id,
+                request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        return configured_nfc_service._public(card)
+
+    @app.post("/api/v1/nfc-cards/reader")
+    def read_nfc_card(
+        body: NfcReaderRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Consulta una lectura efímera; el UID no es una credencial fuerte."""
+        try:
+            return configured_nfc_service.read(
+                context,
+                body.uid,
+                request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @app.get("/api/v1/nfc-cards", response_model=NfcCardListResponse)
+    def list_nfc_cards(
+        center_id: str | None = None,
+        state: str | None = None,
+        limit: int = 100,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> NfcCardListResponse:
+        """Lista tarjetas sin UID, HMAC ni carga ilimitada."""
+        try:
+            items = configured_nfc_service.list(context, center_id, state, limit)
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        return NfcCardListResponse(items=items, total=len(items))
+
+    @app.post("/api/v1/nfc-cards/{card_id}/assignments")
+    def assign_nfc_card(
+        card_id: str,
+        body: NfcAssignmentRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Asocia una tarjeta libre al usuario indicado."""
+        try:
+            return configured_nfc_service.assign(
+                context,
+                card_id,
+                body.employee_id,
+                request.headers.get("X-Correlation-ID", new_correlation_id()),
+                sync_graph=body.sync_graph,
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except GraphOperationError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+        except (LookupError, ValueError) as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @app.delete("/api/v1/nfc-cards/{card_id}/assignments")
+    def unassign_nfc_card(
+        card_id: str,
+        body: NfcAssignmentRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Desasocia y libera una tarjeta, con sincronización Graph opcional."""
+        if body.employee_id.strip() == "":
+            raise HTTPException(status_code=400, detail="empleado requerido")
+        try:
+            return configured_nfc_service.unassign(
+                context,
+                card_id,
+                request.headers.get("X-Correlation-ID", new_correlation_id()),
+                employee_id=body.employee_id,
+                sync_graph=body.sync_graph,
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except GraphOperationError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+        except (LookupError, ValueError) as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @app.post("/api/v1/nfc-cards/{card_id}/state")
+    def change_nfc_card_state(
+        card_id: str,
+        body: NfcCardStateRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Cambia el estado administrativo con restricciones de integridad."""
+        try:
+            return configured_nfc_service.set_state(
+                context,
+                card_id,
+                body.state,
+                request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except (LookupError, ValueError) as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
 
     @app.get("/api/v1/tenants/{tenant_id}/resources/{resource_id}", response_model=ResourceResponse)
     def read_resource(
@@ -968,6 +1098,26 @@ def _local_visit_service() -> VisitService:
         )
     )
     return VisitService(plane, AuditService(), centers={"tenant-a": {"center-1"}})
+
+
+def _local_nfc_service(users: UsersService) -> NfcService:
+    """Crea un catálogo NFC local con clave efímera de pruebas."""
+    plane = ControlPlane()
+    plane.create_company("tenant-a", "Tenant A")
+    plane.assign_license(
+        LicenseAssignment(
+            "tenant-a",
+            LicensePlan("nfc-local", frozenset({"nfc"}), {"nfc": 100}),
+            time.time() + 3600,
+        )
+    )
+    return NfcService(
+        plane,
+        AuditService(),
+        tenant_keys={"tenant-a": b"local-nfc-key-for-tests"},
+        centers={"tenant-a": {"center-1"}},
+        users=users,
+    )
 
 
 app = create_app(production=os.getenv("PRISMASAAS_ENV") == "production")
