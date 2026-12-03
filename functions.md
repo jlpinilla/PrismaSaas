@@ -158,3 +158,12 @@ No se han creado workers, servicios ni repositorios de producto en P00.
 | `StudentAccountService.preview` / `start_batch` | `src/students/service.py` | Valida, deduplica y procesa lotes limitados con progreso e idempotencia por tenant |
 | `StudentAccountService.get_job` / `export_job` | `src/students/service.py` | Consulta y exporta resultados sanitizados sin contraseñas |
 | `create_student_account` / `create_student_batch` | `src/api/app.py` | Publica altas individuales, preview, lotes y jobs versionados |
+
+## P16
+
+| Función | Módulo | Responsabilidad |
+|---|---|---|
+| `StudentPasswordResetService.reset_individual` / `reset_group` | `src/students/offboarding.py` | Resetea por UPN o grupo usando `UsersService`, entrega temporal segura y revoca sesiones |
+| `StudentPasswordResetService.reset_csv` | `src/students/offboarding.py` | Valida UPN, deduplica filas y rechaza fórmulas antes de crear el trabajo |
+| `StudentOffboardingService.run` | `src/students/offboarding.py` | Separa notificación de acciones Microsoft y coordina devoluciones mediante `MovementService` |
+| Rutas de password reset y offboarding | `src/api/app.py` | Expone resets, trabajos, bajas y reportes tenant-scoped |

@@ -155,3 +155,12 @@ alcance de P00.
 | Dominios y duplicados | `UsersService.get_verified_domains` / `find_duplicate` | Aplicar las mismas validaciones de tenant y dominio que staff |
 | Sincronización académica | `AlexiaService.update_student_email` de P14 | Usar solo cuando el permiso y la configuración lo autorizan; conservar estados parciales |
 | Jobs y exportación | `StudentAccountService` | Mantener jobs tenant-scoped, idempotentes, limitados y sin secretos |
+
+## P16
+
+| Capacidad | Implementación | Decisión |
+|---|---|---|
+| Reset Graph | `UsersService.reset_password` / `revoke_sessions` de P08 | No se duplica cliente ni construcción de `passwordProfile` |
+| Entrega temporal | `TemporaryPasswordDelivery` de P15 | Reutilizar canal inyectable; los secretos no entran en resultados ni auditoría |
+| Bajas Microsoft | `UsersService.set_enabled` / `revoke_sessions` | Notificar y ejecutar son acciones separadas con permisos distintos |
+| Devoluciones | `MovementService` de P11 | Reutilizar GLPI, documentos y estados; no crear inventario educativo paralelo |

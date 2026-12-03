@@ -1,0 +1,22 @@
+{
+  "phase": "P16",
+  "status": "PASS",
+  "commit": "$GIT_HEAD",
+  "branch": "$GIT_BRANCH",
+  "evidence": [
+    {
+      "path": "docs/gates/P16/evidence.md",
+      "sha256": "45aa1a1949f9e0e124c3b428661079b70b41cd0c01cf2bd5a2a129d5a9060373"
+    },
+    {
+      "path": "docs/gates/P16/technical-debt.json",
+      "sha256": "848b59207d8b6091063bb66454f7e9078b1c2f0a5ef1f32c89b380cc2102ab8f"
+    }
+  ],
+  "ci_receipt": "docs/gates/P16/ci-receipt.json",
+  "validation": {
+    "automated": true,
+    "ci_required": true
+  },
+  "manifest_hash": "25dd6c047c3fe73579d9b69b62c1c34a9deca3b6f69b83aa433f4089703f6a16"
+}

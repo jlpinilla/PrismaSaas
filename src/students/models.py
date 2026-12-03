@@ -40,3 +40,42 @@ class StudentBatchResponse(BaseModel):
     failed: int
     progress: int
     results: list[dict[str, Any]]
+
+
+class PasswordResetRequest(BaseModel):
+    """Reset individual o por grupo sin transportar contraseñas."""
+
+    upn: str | None = Field(default=None, min_length=3, max_length=320)
+    group_id: str | None = Field(default=None, max_length=100)
+    center_id: str | None = Field(default=None, max_length=100)
+    recipient: str | None = Field(default=None, min_length=3, max_length=320)
+
+
+class PasswordResetJobResponse(BaseModel):
+    """Resultado sanitizado de un trabajo de reset."""
+
+    job_id: str
+    status: str
+    total: int
+    completed: int
+    failed: int
+    results: list[dict[str, Any]]
+
+
+class OffboardingRequest(BaseModel):
+    """Acción explícita de notificación o baja de un alumno."""
+
+    action: str = Field(pattern="^(notify|execute)$")
+    upn: str = Field(min_length=3, max_length=320)
+    graph_user_id: str | None = Field(default=None, max_length=200)
+    center_id: str = Field(min_length=1, max_length=100)
+    reason: str = Field(min_length=1, max_length=500)
+    asset_ids: list[str] = Field(default_factory=list, max_length=50)
+
+
+class OffboardingResponse(BaseModel):
+    """Estado y pasos de una baja, sin payloads sensibles."""
+
+    student_id: str
+    status: str
+    steps: list[dict[str, str]]

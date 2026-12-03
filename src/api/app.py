@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.responses import Response
@@ -49,7 +49,9 @@ from src.nfc.service import NfcService
 from src.security_core.core import AuditService, RateLimiter, SecurityContext, new_correlation_id
 from src.staff.dashboard import StaffExporter, calculate_panel
 from src.staff.models import (
-    PasswordResetRequest,
+    PasswordResetRequest as StaffPasswordResetRequest,
+)
+from src.staff.models import (
     PasswordResetResponse,
     StaffMetricsResponse,
     StaffOperationResponse,
@@ -67,7 +69,23 @@ from src.staff.staff import (
     StaffService,
     UsersService,
 )
-from src.students.models import StudentAccountRequest, StudentBatchRequest, StudentBatchResponse
+from src.students.models import (
+    OffboardingRequest,
+    OffboardingResponse,
+    PasswordResetJobResponse,
+    StudentAccountRequest,
+    StudentBatchRequest,
+    StudentBatchResponse,
+)
+from src.students.models import (
+    PasswordResetRequest as StudentPasswordResetRequest,
+)
+from src.students.offboarding import (
+    InMemoryStudentOffboardingNotifier,
+    PasswordResetJob,
+    StudentOffboardingService,
+    StudentPasswordResetService,
+)
 from src.students.service import InMemoryTemporaryPasswordDelivery, StudentAccountService, StudentJob
 from src.visits.models import OcrPreviewRequest, VisitCheckoutRequest, VisitCreateRequest, VisitListResponse
 from src.visits.service import VisitService
@@ -148,6 +166,17 @@ def create_app(
     configured_student_service = student_service or _local_student_service(
         configured_staff_service.users,
         configured_alexia_service,
+    )
+    configured_password_reset_service = StudentPasswordResetService(
+        configured_staff_service.users,
+        AuditService(),
+        configured_student_service.delivery,
+    )
+    configured_offboarding_service = StudentOffboardingService(
+        configured_staff_service.users,
+        configured_movement_service,
+        InMemoryStudentOffboardingNotifier(),
+        AuditService(),
     )
     notifier = InMemorySecureNotifier()
     exporter = StaffExporter()
@@ -280,6 +309,117 @@ def create_app(
             raise HTTPException(status_code=403, detail=str(error)) from error
         except LookupError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @app.post("/api/v1/students/password-resets", response_model=PasswordResetJobResponse)
+    def reset_student_passwords(
+        body: StudentPasswordResetRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> PasswordResetJobResponse:
+        """Resetea un alumno o un grupo con entrega segura y pasos parciales."""
+        correlation_id = request.headers.get("X-Correlation-ID", new_correlation_id())
+        try:
+            if body.group_id:
+                job = configured_password_reset_service.reset_group(
+                    context, body.group_id, body.center_id, correlation_id
+                )
+            elif body.upn:
+                job = configured_password_reset_service.reset_individual(
+                    context, body.upn, body.center_id, correlation_id
+                )
+            else:
+                raise ValueError("UPN o grupo requerido")
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except (GraphOperationError, ValueError) as error:
+            raise HTTPException(
+                status_code=502 if isinstance(error, GraphOperationError) else 409,
+                detail=str(error),
+            ) from error
+        return password_reset_response(job)
+
+    @app.post("/api/v1/students/password-resets/excel", response_model=PasswordResetJobResponse)
+    def reset_student_passwords_excel(
+        request: Request,
+        content: bytes = Body(...),
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> PasswordResetJobResponse:
+        """Procesa un CSV/Excel exportado con UPN, sin aceptar fórmulas."""
+        try:
+            job = configured_password_reset_service.reset_csv(
+                context,
+                content,
+                None,
+                request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except (GraphOperationError, ValueError) as error:
+            raise HTTPException(
+                status_code=502 if isinstance(error, GraphOperationError) else 409,
+                detail=str(error),
+            ) from error
+        return password_reset_response(job)
+
+    @app.get("/api/v1/students/password-resets/{job_id}", response_model=PasswordResetJobResponse)
+    def get_student_password_reset(
+        job_id: str,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> PasswordResetJobResponse:
+        try:
+            return password_reset_response(configured_password_reset_service.get_job(context, job_id))
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @app.post("/api/v1/students/{student_id}/offboarding", response_model=OffboardingResponse)
+    def offboard_student(
+        student_id: str,
+        body: OffboardingRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> OffboardingResponse:
+        """Notifica o ejecuta una baja; notificar nunca deshabilita la cuenta."""
+        try:
+            record = configured_offboarding_service.run(
+                context,
+                student_id,
+                action=body.action,
+                upn=body.upn,
+                graph_user_id=body.graph_user_id,
+                center_id=body.center_id,
+                reason=body.reason,
+                asset_ids=body.asset_ids,
+                correlation_id=request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except (GraphOperationError, ValueError) as error:
+            raise HTTPException(
+                status_code=502 if isinstance(error, GraphOperationError) else 409,
+                detail=str(error),
+            ) from error
+        return OffboardingResponse(student_id=record.student_id, status=record.status, steps=record.steps)
+
+    @app.get("/api/v1/students/offboarding")
+    def list_student_offboarding(
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        records = configured_offboarding_service.list(context)
+        return {
+            "items": [
+                {"student_id": record.student_id, "status": record.status, "steps": record.steps}
+                for record in records
+            ],
+            "total": len(records),
+        }
 
     @app.post("/api/v1/visits/{visit_id}/checkout")
     def checkout_visit(
@@ -657,6 +797,18 @@ def create_app(
             failed=job.failed,
             progress=round((job.completed + job.failed) * 100 / job.total) if job.total else 100,
             results=list(job.results),
+        )
+
+    def password_reset_response(job: PasswordResetJob) -> PasswordResetJobResponse:
+        results = list(job.results)
+        completed = sum(item.get("status") == "completed" for item in results)
+        return PasswordResetJobResponse(
+            job_id=job.job_id,
+            status=job.status,
+            total=len(results),
+            completed=completed,
+            failed=len(results) - completed,
+            results=results,
         )
 
     @app.post("/api/v1/asset-movements")
@@ -1122,7 +1274,7 @@ def create_app(
     @app.post("/api/v1/staff/{staff_id}/password-reset", response_model=PasswordResetResponse)
     def reset_staff_password(
         staff_id: str,
-        body: PasswordResetRequest,
+        body: StaffPasswordResetRequest,
         request: Request,
         context: SecurityContext = Depends(staff_context),  # noqa: B008
     ) -> PasswordResetResponse:

@@ -1,0 +1,22 @@
+{
+  "phase": "P16",
+  "status": "non-blocking",
+  "items": [
+    {
+      "id": "P16-001",
+      "severity": "non-blocking",
+      "description": "El MVP procesa el trabajo en el proceso de la petición; la ejecución productiva debe conectarse al worker persistente común.",
+      "scope": "runtime-integration",
+      "owner": "platform",
+      "mitigation": "Conectar PasswordResetJob a la cola/worker existente antes de habilitar lotes grandes en producción."
+    },
+    {
+      "id": "P16-002",
+      "severity": "non-blocking",
+      "description": "La entrada denominada Excel acepta el formato CSV UTF-8 exportado, no un contenedor XLSX binario.",
+      "scope": "api-contract",
+      "owner": "product",
+      "mitigation": "Añadir parser XLSX seguro cuando el contrato de carga de archivos esté definido."
+    }
+  ]
+}
