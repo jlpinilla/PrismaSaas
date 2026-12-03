@@ -69,3 +69,13 @@ No se han creado workers, servicios ni repositorios de producto en P00.
 | `tenant_principal` | `src/api/app.py` | Comprueba tenant y scope antes de acceder a recursos |
 | `WebhookDispatcher.sign` / `verify` | `src/api/webhooks.py` | Firma HMAC y evita replay por entrega |
 | `WebhookDispatcher.record_failure` | `src/api/webhooks.py` | Conserva fallos sanitizados en la DLQ |
+
+## P07
+
+| Función | Módulo | Responsabilidad |
+|---|---|---|
+| `UserMapper.build_create_payload` | `src/staff/staff.py` | Mapea datos laborales a Graph sin contraseñas |
+| `UsersService.get_verified_domains` / `find_duplicate` | `src/staff/staff.py` | Reutiliza comprobaciones de tenant Graph |
+| `UsersService.create_user` | `src/staff/staff.py` | Ejecuta la creación Graph mediante cliente inyectado |
+| `StaffService.create` / `get` | `src/staff/staff.py` | Valida permisos, licencia, dominio, duplicados, pasos y auditoría |
+| `create_staff` / `get_staff` | `src/api/app.py` | Publica el contrato REST v1 de docentes y PAS |

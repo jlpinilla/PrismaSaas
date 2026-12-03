@@ -14,7 +14,11 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.responses import Response
 
-from src.security_core.core import RateLimiter, new_correlation_id
+from src.control_plane.control_plane import ControlPlane, LicenseAssignment, LicensePlan
+from src.domain.contracts import TenantContext
+from src.security_core.core import AuditService, RateLimiter, SecurityContext, new_correlation_id
+from src.staff.models import StaffRequest, StaffResponse
+from src.staff.staff import GraphOperationError, InMemoryGraphClient, StaffService, UsersService
 
 
 @dataclass(frozen=True)
@@ -55,7 +59,7 @@ def parse_bearer(authorization: str | None) -> ApiPrincipal:
     return ApiPrincipal(subject, None if tenant_id == "platform" else tenant_id, scopes, tenant_id == "platform")
 
 
-def create_app(production: bool = False) -> FastAPI:
+def create_app(production: bool = False, staff_service: StaffService | None = None) -> FastAPI:
     """Crea la aplicación con documentación desactivable en producción."""
     app = FastAPI(
         title="PrismaSaaS API",
@@ -65,6 +69,7 @@ def create_app(production: bool = False) -> FastAPI:
     )
     limiter = RateLimiter(60, 60)
     idempotency: dict[str, JobResponse] = {}
+    configured_staff_service = staff_service or _local_staff_service()
 
     @app.middleware("http")
     async def security_middleware(
@@ -117,6 +122,16 @@ def create_app(production: bool = False) -> FastAPI:
             raise HTTPException(status_code=403, detail="tenant o scope no autorizado")
         return current
 
+    def staff_context(current: ApiPrincipal = Depends(principal)) -> SecurityContext:  # noqa: B008
+        """Construye el contexto de seguridad para operaciones de personal."""
+        if current.platform or current.tenant_id is None:
+            raise HTTPException(status_code=403, detail="tenant de personal requerido")
+        return SecurityContext(
+            TenantContext(current.tenant_id, current.subject, current.scopes),
+            None,
+            current.scopes,
+        )
+
     @app.get("/api/v1/tenants/{tenant_id}/resources/{resource_id}", response_model=ResourceResponse)
     def read_resource(
         tenant_id: str,
@@ -150,7 +165,73 @@ def create_app(production: bool = False) -> FastAPI:
             raise HTTPException(status_code=403, detail="scope de plataforma requerido")
         return {"status": "ok", "timestamp": int(time.time())}
 
+    @app.post("/api/v1/staff", response_model=StaffResponse, status_code=status.HTTP_201_CREATED)
+    def create_staff(
+        request: Request,
+        body: StaffRequest,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> StaffResponse:
+        """Crea una cuenta de personal con autorización backend y auditoría."""
+        correlation_id = request.headers.get("X-Correlation-ID", new_correlation_id())
+        try:
+            record = configured_staff_service.create(context, body.model_dump(), correlation_id)
+        except (PermissionError, ValueError) as error:
+            raise HTTPException(
+                status_code=403 if isinstance(error, PermissionError) else 409,
+                detail=str(error),
+            ) from error
+        except GraphOperationError as error:
+            raise HTTPException(
+                status_code=502 if error.status_code >= 500 else error.status_code,
+                detail=str(error),
+            ) from error
+        return StaffResponse(
+            id=record.staff_id,
+            tenant_id=record.tenant_id,
+            graph_user_id=record.graph_user_id,
+            status=record.status,
+            steps=list(record.steps),
+        )
+
+    @app.get("/api/v1/staff/{staff_id}", response_model=StaffResponse)
+    def get_staff(
+        request: Request,
+        staff_id: str,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> StaffResponse:
+        """Consulta un alta de personal aislada por tenant y scope."""
+        correlation_id = request.headers.get("X-Correlation-ID", new_correlation_id())
+        try:
+            record = configured_staff_service.get(context, staff_id, correlation_id)
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return StaffResponse(
+            id=record.staff_id,
+            tenant_id=record.tenant_id,
+            graph_user_id=record.graph_user_id,
+            status=record.status,
+            steps=list(record.steps),
+        )
+
     return app
+
+
+def _local_staff_service() -> StaffService:
+    """Crea dependencias locales explícitas para pruebas y desarrollo."""
+    graph = InMemoryGraphClient({"example.test"})
+    plane = ControlPlane()
+    plane.create_company("tenant-a", "Tenant A")
+    plane.assign_license(
+        LicenseAssignment(
+            "tenant-a",
+            LicensePlan("local", frozenset({"users"}), {"users": 100}),
+            time.time() + 3600,
+        )
+    )
+    audit = AuditService()
+    return StaffService(UsersService(graph, "example.test"), plane, audit, "example.test")
 
 
 app = create_app(production=os.getenv("PRISMASAAS_ENV") == "production")

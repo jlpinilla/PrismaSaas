@@ -1,0 +1,14 @@
+{
+  "phase": "P07",
+  "status": "non-blocking",
+  "items": [
+    {
+      "id": "P07-001",
+      "severity": "non-blocking",
+      "description": "Las aplicaciones y credenciales Graph reales aún no están creadas porque el proyecto no se ha publicado.",
+      "scope": "graph-integration",
+      "owner": "platform",
+      "mitigation": "Usar docs/MicrosoftGraph.MD para crear la configuración cuando el MVP esté listo y validar entonces la integración externa."
+    }
+  ]
+}

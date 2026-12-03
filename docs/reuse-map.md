@@ -71,3 +71,14 @@ alcance de P00.
 | Jobs | `Worker` Protocol de P05 | Exponer solo contrato asíncrono e idempotente; no ejecutar trabajo largo en HTTP |
 | Webhooks | No existía entrega HTTP equivalente | Extraer una abstracción HMAC con antirreplay y DLQ |
 | Documentación de API | No existía contrato SaaS | Crear OpenAPI generado por FastAPI y validarlo en pruebas |
+
+## P07
+
+| Capacidad | Implementación reutilizada | Decisión |
+|---|---|---|
+| Contexto, permisos y ámbito de centro | `SecurityContext` de P05 y `TenantContext` de P01 | Reutilizar `require` en el servicio, sin confiar en el formulario |
+| Licencia y estado del tenant | `ControlPlane` de P04 | Comprobar empresa activa y módulo `users` antes de llamar a Graph |
+| Auditoría | `AuditService` de P05 | Registrar solo tenant, actor, acción, recurso y correlation ID |
+| Mapeo de usuario | Adaptación SaaS de `utils/user_mapper.py` del legado | Separar Qt y eliminar `passwordProfile`; una única fachada `UserMapper` |
+| Servicio Graph | Adaptación SaaS de `graph/users_service.py` del legado | Reutilizar dominio verificado, duplicados y cliente inyectado; no duplicar lógica en la ruta |
+| API y errores | `create_app`, problem+json y principal de P06 | Añadir `/api/v1/staff` con scopes derivados del Bearer |
