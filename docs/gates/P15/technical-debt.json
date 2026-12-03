@@ -1,0 +1,22 @@
+{
+  "phase": "P15",
+  "status": "non-blocking",
+  "items": [
+    {
+      "id": "P15-001",
+      "severity": "non-blocking",
+      "description": "El procesamiento local de lotes es síncrono; el adaptador de worker productivo debe ejecutarse fuera del proceso HTTP.",
+      "scope": "runtime-integration",
+      "owner": "platform",
+      "mitigation": "Conectar StudentJob a la infraestructura de workers antes de cargas masivas en producción."
+    },
+    {
+      "id": "P15-002",
+      "severity": "non-blocking",
+      "description": "La entrega in-memory solo es válida para fixtures y no debe habilitarse en producción.",
+      "scope": "external-integration",
+      "owner": "platform",
+      "mitigation": "Configurar un canal autorizado de entrega con referencia efímera y auditoría."
+    }
+  ]
+}

@@ -146,3 +146,12 @@ alcance de P00.
 | Directorio Microsoft | `UsersService.get_verified_domains` | Reutilizar la única fuente Graph para dominios verificados |
 | Seguridad XML | `AlexiaService._parse` | Rechazar DTD/entidades, limitar tamaño y no registrar respuestas completas |
 | Cambios Alexia | `AlexiaService.update_student_email` | Precedencia explícita, idempotencia y estado parcial ante fallo remoto |
+
+## P15
+
+| Capacidad | Implementación | Decisión |
+|---|---|---|
+| Altas Graph | `UsersService` y `UserMapper` de P07/P08 | Reutilizar la única fachada Graph; no crear cliente ni mapeo paralelo para alumnado |
+| Dominios y duplicados | `UsersService.get_verified_domains` / `find_duplicate` | Aplicar las mismas validaciones de tenant y dominio que staff |
+| Sincronización académica | `AlexiaService.update_student_email` de P14 | Usar solo cuando el permiso y la configuración lo autorizan; conservar estados parciales |
+| Jobs y exportación | `StudentAccountService` | Mantener jobs tenant-scoped, idempotentes, limitados y sin secretos |

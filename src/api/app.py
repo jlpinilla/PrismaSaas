@@ -67,6 +67,8 @@ from src.staff.staff import (
     StaffService,
     UsersService,
 )
+from src.students.models import StudentAccountRequest, StudentBatchRequest, StudentBatchResponse
+from src.students.service import InMemoryTemporaryPasswordDelivery, StudentAccountService, StudentJob
 from src.visits.models import OcrPreviewRequest, VisitCheckoutRequest, VisitCreateRequest, VisitListResponse
 from src.visits.service import VisitService
 
@@ -118,6 +120,7 @@ def create_app(
     visit_service: VisitService | None = None,
     nfc_service: NfcService | None = None,
     alexia_service: AlexiaService | None = None,
+    student_service: StudentAccountService | None = None,
 ) -> FastAPI:
     """Crea la aplicación con documentación desactivable en producción."""
     app = FastAPI(
@@ -142,6 +145,10 @@ def create_app(
     configured_visit_service = visit_service or _local_visit_service()
     configured_nfc_service = nfc_service or _local_nfc_service(configured_staff_service.users)
     configured_alexia_service = alexia_service or _local_alexia_service(configured_staff_service.users)
+    configured_student_service = student_service or _local_student_service(
+        configured_staff_service.users,
+        configured_alexia_service,
+    )
     notifier = InMemorySecureNotifier()
     exporter = StaffExporter()
 
@@ -505,6 +512,91 @@ def create_app(
             "partial": result.partial,
         }
 
+    @app.post("/api/v1/students", status_code=status.HTTP_201_CREATED)
+    def create_student_account(
+        body: StudentAccountRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Crea una cuenta individual sin devolver contraseñas."""
+        try:
+            return configured_student_service.create_individual(
+                context,
+                body.model_dump(),
+                request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except GraphOperationError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @app.post("/api/v1/students/batches", response_model=StudentBatchResponse, status_code=status.HTTP_202_ACCEPTED)
+    def create_student_batch(
+        body: StudentBatchRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> StudentBatchResponse:
+        """Previsualiza o ejecuta un lote limitado con resultados parciales."""
+        try:
+            job = configured_student_service.start_batch(
+                context,
+                [item.model_dump() for item in body.items],
+                request.headers.get("X-Correlation-ID", new_correlation_id()),
+                idempotency_key=body.idempotency_key,
+                preview=body.preview,
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        return student_job_response(job)
+
+    @app.get("/api/v1/students/batches/{job_id}", response_model=StudentBatchResponse)
+    def get_student_batch(
+        job_id: str,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> StudentBatchResponse:
+        """Consulta progreso y resultados sanitizados de un lote."""
+        try:
+            return student_job_response(configured_student_service.get_job(context, job_id))
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @app.get("/api/v1/students/batches/{job_id}/export")
+    def export_student_batch(
+        job_id: str,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> Response:
+        """Exporta solo identificadores, UPN y estados del lote."""
+        try:
+            content = configured_student_service.export_job(context, job_id)
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return Response(
+            content,
+            media_type="text/csv",
+            headers={"Content-Disposition": "attachment; filename=student-batch.csv"},
+        )
+
+    @app.get("/api/v1/jobs/{job_id}", response_model=StudentBatchResponse)
+    def get_student_job(
+        job_id: str,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> StudentBatchResponse:
+        """Expone el mismo estado mediante el contrato general de jobs."""
+        try:
+            return student_job_response(configured_student_service.get_job(context, job_id))
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
     @app.get("/api/v1/tenants/{tenant_id}/resources/{resource_id}", response_model=ResourceResponse)
     def read_resource(
         tenant_id: str,
@@ -554,6 +646,18 @@ def create_app(
             "signature_session_id": record.signature_session_id,
             "signature_kind": record.signature_kind,
         }
+
+    def student_job_response(job: StudentJob) -> StudentBatchResponse:
+        """Serializa progreso de lote sin incluir secretos de entrada."""
+        return StudentBatchResponse(
+            job_id=job.job_id,
+            status=job.status,
+            total=job.total,
+            completed=job.completed,
+            failed=job.failed,
+            progress=round((job.completed + job.failed) * 100 / job.total) if job.total else 100,
+            results=list(job.results),
+        )
 
     @app.post("/api/v1/asset-movements")
     def create_asset_movement(
@@ -1128,7 +1232,12 @@ def create_app(
 
     # Las rutas literales deben preceder a los comodines para evitar que
     # `metrics` y `reports` se interpreten como identificadores de usuario.
-    app.router.routes.sort(key=lambda route: str(getattr(route, "path", "")).count("{"))
+    app.router.routes.sort(
+        key=lambda route: (
+            str(getattr(route, "path", "")).count("{"),
+            -len(str(getattr(route, "path", ""))),
+        )
+    )
     return app
 
 
@@ -1242,6 +1351,27 @@ def _local_alexia_service(users: UsersService) -> AlexiaService:
         InMemoryCredentialStore({"local-alexia": ("fixture-code", "fixture-check")}),
         configs={("tenant-a", "center-1"): config},
         users=users,
+    )
+
+
+def _local_student_service(users: UsersService, alexia: AlexiaService) -> StudentAccountService:
+    """Crea el orquestador local de alumnado para el MVP y sus pruebas."""
+    plane = ControlPlane()
+    plane.create_company("tenant-a", "Tenant A")
+    plane.assign_license(
+        LicenseAssignment(
+            "tenant-a",
+            LicensePlan("students-local", frozenset({"users"}), {"users": 100}),
+            time.time() + 3600,
+        )
+    )
+    return StudentAccountService(
+        users,
+        plane,
+        AuditService(),
+        delivery=InMemoryTemporaryPasswordDelivery(),
+        alexia=alexia,
+        allowed_groups={"tenant-a": {"center-1": {"G1", "G2"}}},
     )
 
 

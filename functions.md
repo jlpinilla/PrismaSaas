@@ -149,3 +149,12 @@ No se han creado workers, servicios ni repositorios de producto en P00.
 | `AlexiaService.update_student_email` | `src/alexia/adapter.py` | Aplica dominio verificado, precedencia, idempotencia y auditoría |
 | `AlexiaService._validate_endpoint` / `_parse` | `src/alexia/adapter.py` | Valida HTTPS/allowlist/TLS y bloquea XML inseguro |
 | Rutas de alumnado | `src/api/app.py` | Publica alumnos, grupos, tutores y cambios autorizados |
+
+## P15
+
+| Función | Módulo | Responsabilidad |
+|---|---|---|
+| `StudentAccountService.create_individual` | `src/students/service.py` | Crea cuentas mediante `UsersService`, entrega secretos por canal autorizado y expone pasos parciales |
+| `StudentAccountService.preview` / `start_batch` | `src/students/service.py` | Valida, deduplica y procesa lotes limitados con progreso e idempotencia por tenant |
+| `StudentAccountService.get_job` / `export_job` | `src/students/service.py` | Consulta y exporta resultados sanitizados sin contraseñas |
+| `create_student_account` / `create_student_batch` | `src/api/app.py` | Publica altas individuales, preview, lotes y jobs versionados |
