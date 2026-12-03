@@ -136,3 +136,13 @@ alcance de P00.
 | Asociaciones Entra | `UsersService.update_user` de P07/P08 | Reutilizar una única llamada Graph; sincronización opt-in |
 | Agente lector | `NfcReader` Protocol | Frontera local inyectable, sin puertos públicos ni secretos |
 | Seguridad y auditoría | `SecurityContext`, `ControlPlane`, `AuditService` | Mantener permisos, licencia, centro y trazabilidad mínima |
+
+## P14
+
+| Capacidad | Implementación | Decisión |
+|---|---|---|
+| Operaciones Alexia | Adaptación del cliente XML heredado | Separar transporte SOAP, parser y servicio tenant-scoped sin Qt |
+| Configuración y secretos | `AlexiaTenantConfig` + `CredentialStore` | Resolver por `(tenant, centro)` y obtener credenciales solo en tiempo de llamada |
+| Directorio Microsoft | `UsersService.get_verified_domains` | Reutilizar la única fuente Graph para dominios verificados |
+| Seguridad XML | `AlexiaService._parse` | Rechazar DTD/entidades, limitar tamaño y no registrar respuestas completas |
+| Cambios Alexia | `AlexiaService.update_student_email` | Precedencia explícita, idempotencia y estado parcial ante fallo remoto |

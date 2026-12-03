@@ -139,3 +139,13 @@ No se han creado workers, servicios ni repositorios de producto en P00.
 | `NfcService.set_state` | `src/nfc/service.py` | Aplica estados Libre, Ocupada, Baja, Bloqueada y Extraviada |
 | `NfcService.read_from_agent` | `src/nfc/service.py` | Frontera inyectable para agente local y errores auditados |
 | Rutas NFC | `src/api/app.py` | Publica catálogo, lector, asociaciones y estados |
+
+## P14
+
+| Función | Módulo | Responsabilidad |
+|---|---|---|
+| `AlexiaService.list_students` | `src/alexia/adapter.py` | Consulta, limita por centro y normaliza alumnos deduplicados |
+| `AlexiaService.list_groups` / `list_tutors` | `src/alexia/adapter.py` | Consulta y normaliza grupos y tutores |
+| `AlexiaService.update_student_email` | `src/alexia/adapter.py` | Aplica dominio verificado, precedencia, idempotencia y auditoría |
+| `AlexiaService._validate_endpoint` / `_parse` | `src/alexia/adapter.py` | Valida HTTPS/allowlist/TLS y bloquea XML inseguro |
+| Rutas de alumnado | `src/api/app.py` | Publica alumnos, grupos, tutores y cambios autorizados |

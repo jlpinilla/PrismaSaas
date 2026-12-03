@@ -1,0 +1,14 @@
+{
+  "phase": "P14",
+  "status": "non-blocking",
+  "items": [
+    {
+      "id": "P14-001",
+      "severity": "non-blocking",
+      "description": "El transporte SOAP productivo y el gestor KMS/Vault deben conectarse mediante las interfaces inyectables.",
+      "scope": "external-integration",
+      "owner": "platform",
+      "mitigation": "Validar proveedor Alexia, certificados TLS, allowlist y rotación de referencias de secreto antes de producción."
+    }
+  ]
+}

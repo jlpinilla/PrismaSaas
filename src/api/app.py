@@ -8,7 +8,7 @@ import os
 import secrets
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
@@ -16,6 +16,14 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.responses import Response
 
+from src.alexia.adapter import (
+    AlexiaError,
+    AlexiaService,
+    InMemoryAlexiaTransport,
+    InMemoryCredentialStore,
+)
+from src.alexia.api_models import AlexiaStudentsResponse, StudentEmailUpdateRequest
+from src.alexia.models import AlexiaTenantConfig
 from src.assets.assets import AssetService, GlpiOperationError, InMemoryGlpiClient, TenantGlpiFactory
 from src.assets.models import (
     AssetAssignmentRequest,
@@ -109,6 +117,7 @@ def create_app(
     movement_service: MovementService | None = None,
     visit_service: VisitService | None = None,
     nfc_service: NfcService | None = None,
+    alexia_service: AlexiaService | None = None,
 ) -> FastAPI:
     """Crea la aplicación con documentación desactivable en producción."""
     app = FastAPI(
@@ -132,6 +141,7 @@ def create_app(
     )
     configured_visit_service = visit_service or _local_visit_service()
     configured_nfc_service = nfc_service or _local_nfc_service(configured_staff_service.users)
+    configured_alexia_service = alexia_service or _local_alexia_service(configured_staff_service.users)
     notifier = InMemorySecureNotifier()
     exporter = StaffExporter()
 
@@ -417,6 +427,83 @@ def create_app(
             raise HTTPException(status_code=403, detail=str(error)) from error
         except (LookupError, ValueError) as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @app.get("/api/v1/students", response_model=AlexiaStudentsResponse)
+    def list_students(
+        center_id: str,
+        academic_year: str,
+        query: str = "",
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> AlexiaStudentsResponse:
+        """Consulta alumnos Alexia restringidos al centro del contexto."""
+        try:
+            items = configured_alexia_service.list_students(context, center_id, academic_year, query)
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except AlexiaError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+        return AlexiaStudentsResponse(items=[asdict(student) for student in items], total=len(items))
+
+    @app.get("/api/v1/students/groups")
+    def list_student_groups(
+        center_id: str,
+        academic_year: str,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Consulta grupos Alexia sin devolver el XML remoto."""
+        try:
+            items = configured_alexia_service.list_groups(context, center_id, academic_year)
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except AlexiaError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+        return {"items": [asdict(item) for item in items], "total": len(items)}
+
+    @app.get("/api/v1/students/tutors")
+    def list_student_tutors(
+        center_id: str,
+        academic_year: str,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Consulta tutores Alexia minimizados y tenant-scoped."""
+        try:
+            items = configured_alexia_service.list_tutors(context, center_id, academic_year)
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except AlexiaError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+        return {"items": [asdict(item) for item in items], "total": len(items)}
+
+    @app.post("/api/v1/students/{student_id}/email")
+    def update_student_email(
+        student_id: str,
+        center_id: str,
+        body: StudentEmailUpdateRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Actualiza email Alexia con precedencia e idempotencia."""
+        try:
+            result = configured_alexia_service.update_student_email(
+                context,
+                center_id,
+                student_id,
+                body.email,
+                current_email=body.current_email,
+                allow_replace=body.allow_replace,
+                correlation_id=request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except AlexiaError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+        return {
+            "status": result.status,
+            "code": result.code,
+            "partial": result.partial,
+        }
 
     @app.get("/api/v1/tenants/{tenant_id}/resources/{resource_id}", response_model=ResourceResponse)
     def read_resource(
@@ -1116,6 +1203,44 @@ def _local_nfc_service(users: UsersService) -> NfcService:
         AuditService(),
         tenant_keys={"tenant-a": b"local-nfc-key-for-tests"},
         centers={"tenant-a": {"center-1"}},
+        users=users,
+    )
+
+
+def _local_alexia_service(users: UsersService) -> AlexiaService:
+    """Crea un adaptador Alexia fixture sin conexiones externas."""
+    plane = ControlPlane()
+    plane.create_company("tenant-a", "Tenant A")
+    plane.assign_license(
+        LicenseAssignment(
+            "tenant-a",
+            LicensePlan("alexia-local", frozenset({"alexia"}), {"alexia": 100}),
+            time.time() + 3600,
+        )
+    )
+    transport = InMemoryAlexiaTransport(
+        {
+            "GetAlumnos": b"<Root />",
+            "GetGrupos": b"<Root />",
+            "GetTutores": b"<Root />",
+            "UpdateAlumnoEmail": b"<Root><OK>true</OK></Root>",
+        }
+    )
+    config = AlexiaTenantConfig(
+        "tenant-a",
+        "center-1",
+        "https://alexia.example/soap",
+        "institution-a",
+        "alexia-center-1",
+        "local-alexia",
+        frozenset({"alexia.example"}),
+    )
+    return AlexiaService(
+        plane,
+        AuditService(),
+        transport,
+        InMemoryCredentialStore({"local-alexia": ("fixture-code", "fixture-check")}),
+        configs={("tenant-a", "center-1"): config},
         users=users,
     )
 
