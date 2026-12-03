@@ -8,6 +8,7 @@ import secrets
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import JSONResponse
@@ -17,9 +18,11 @@ from starlette.responses import Response
 from src.control_plane.control_plane import ControlPlane, LicenseAssignment, LicensePlan
 from src.domain.contracts import TenantContext
 from src.security_core.core import AuditService, RateLimiter, SecurityContext, new_correlation_id
+from src.staff.dashboard import StaffExporter, calculate_panel
 from src.staff.models import (
     PasswordResetRequest,
     PasswordResetResponse,
+    StaffMetricsResponse,
     StaffOperationResponse,
     StaffRequest,
     StaffResponse,
@@ -95,6 +98,7 @@ def create_app(
         configured_staff_service.audit,
     )
     notifier = InMemorySecureNotifier()
+    exporter = StaffExporter()
 
     @app.middleware("http")
     async def security_middleware(
@@ -242,20 +246,107 @@ def create_app(
 
     @app.get("/api/v1/staff", response_model=StaffSearchResponse)
     def search_staff(
-        query: str,
+        query: str | None = None,
         limit: int = 25,
         next_link: str | None = None,
+        center: str | None = None,
+        job_title: str | None = None,
+        relation: str | None = None,
+        state: str | None = None,
         context: SecurityContext = Depends(staff_context),  # noqa: B008
     ) -> StaffSearchResponse:
-        """Busca por nombre, correo o UPN con límites backend."""
+        """Busca o lista personal con filtros y límites aplicados en backend."""
         try:
-            items, graph_next = configured_staff_service.search(context, query, limit, next_link)
+            if query:
+                items, graph_next = configured_staff_service.search(context, query, limit, next_link)
+            else:
+                items, graph_next = configured_staff_service.list(
+                    context,
+                    {"center": center, "job_title": job_title, "relation": relation, "state": state},
+                    limit,
+                    next_link,
+                )
         except (PermissionError, ValueError) as error:
             raise HTTPException(
                 status_code=403 if isinstance(error, PermissionError) else 400,
                 detail=str(error),
             ) from error
         return StaffSearchResponse(items=items, next_link=graph_next)
+
+    @app.get("/api/v1/staff/metrics", response_model=StaffMetricsResponse)
+    def staff_metrics(
+        center: str | None = None,
+        job_title: str | None = None,
+        relation: str | None = None,
+        state: str | None = None,
+        limit: int = 25,
+        next_link: str | None = None,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> StaffMetricsResponse:
+        """Calcula indicadores solo sobre la página autorizada y licenciada."""
+        try:
+            if not configured_staff_service.control_plane.check_license(context.tenant.tenant_id, "users"):
+                raise HTTPException(status_code=403, detail="licencia Graph no disponible")
+            summary, _ = configured_staff_service.panel(
+                context,
+                {"center": center, "job_title": job_title, "relation": relation, "state": state},
+                limit,
+                next_link,
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        configured_staff_service.audit.record(context, "staff.metrics.read", "staff", new_correlation_id())
+        return StaffMetricsResponse(
+            total=summary.total,
+            metrics=summary.metrics,
+            unknown_relationship=summary.unknown_relationship,
+        )
+
+    @app.get("/api/v1/staff/reports")
+    def staff_report(
+        format: str = "csv",
+        center: str | None = None,
+        job_title: str | None = None,
+        relation: str | None = None,
+        state: str | None = None,
+        limit: int = 50,
+        next_link: str | None = None,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> Response:
+        """Genera una exportación temporal y tenant-scoped con valores seguros."""
+        try:
+            context.require("staff:export", context.tenant.tenant_id)
+            if not configured_staff_service.control_plane.check_license(context.tenant.tenant_id, "users"):
+                raise HTTPException(status_code=403, detail="licencia Graph no disponible")
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        rows, _ = configured_staff_service.list(
+            context,
+            {"center": center, "job_title": job_title, "relation": relation, "state": state},
+            limit,
+            next_link,
+        )
+        expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
+        normalized_format = format.casefold()
+        if normalized_format == "csv":
+            content, media_type, suffix = exporter.export_csv(rows), "text/csv", "csv"
+        elif normalized_format in {"xls", "xlsx"}:
+            content, media_type, suffix = exporter.export_xls(rows, expires_at), "application/vnd.ms-excel", "xls"
+        elif normalized_format == "pdf":
+            content = exporter.export_pdf(calculate_panel(rows, center), expires_at)
+            media_type, suffix = "application/pdf", "pdf"
+        else:
+            raise HTTPException(status_code=400, detail="formato de exportación no permitido")
+        configured_staff_service.audit.record(context, "staff.exported", f"staff.{suffix}", new_correlation_id())
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={
+                "Content-Disposition": f'attachment; filename="staff.{suffix}"',
+                "Cache-Control": "private, max-age=0",
+                "X-Export-Expires": expires_at.isoformat(),
+            },
+        )
 
     @app.patch("/api/v1/staff/{staff_id}", response_model=StaffOperationResponse)
     def update_staff(
@@ -388,6 +479,9 @@ def create_app(
             ) from error
         return StaffOperationResponse(staff_id=result.staff_id, status=result.status, steps=list(result.steps))
 
+    # Las rutas literales deben preceder a los comodines para evitar que
+    # `metrics` y `reports` se interpreten como identificadores de usuario.
+    app.router.routes.sort(key=lambda route: str(getattr(route, "path", "")).count("{"))
     return app
 
 

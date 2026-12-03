@@ -1,0 +1,14 @@
+{
+  "phase": "P09",
+  "status": "non-blocking",
+  "items": [
+    {
+      "id": "P09-001",
+      "severity": "non-blocking",
+      "description": "El adaptador Graph y el almacenamiento durable de exportaciones se conectarán al tenant MVP.",
+      "scope": "external-integration",
+      "owner": "platform",
+      "mitigation": "Validar paginación, licencia y caducidad contra datos de prueba antes de producción."
+    }
+  ]
+}

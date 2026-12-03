@@ -90,3 +90,13 @@ No se han creado workers, servicios ni repositorios de producto en P00.
 | `StaffService.update` / `change_enabled` / `reset_password` | `src/staff/staff.py` | Aplica scopes, ámbito, entrega segura y auditoría |
 | `StaffRetirementService.retire` | `src/staff/staff.py` | Máquina de baja idempotente con estados parciales |
 | Rutas de gestión staff | `src/api/app.py` | Expone búsqueda, mutaciones, reset, estados y jubilación |
+
+## P09
+
+| Función | Módulo | Responsabilidad |
+|---|---|---|
+| `normalize_panel_text` / `relation_bucket` / `calculate_panel` | `src/staff/dashboard.py` | Extrae cálculos puros del panel heredado |
+| `UsersService.list_users` | `src/staff/staff.py` | Consulta Graph paginada bajo demanda |
+| `StaffService.list` / `panel` | `src/staff/staff.py` | Filtra tenant, dominio, centro, relación, puesto y estado |
+| `StaffExporter.export_csv` / `export_xls` / `export_pdf` | `src/staff/dashboard.py` | Exporta con caducidad y mitigación de formula injection |
+| `search_staff` / `staff_metrics` / `staff_report` | `src/api/app.py` | Publica listados, métricas y exportaciones auditadas |

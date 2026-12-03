@@ -91,3 +91,12 @@ alcance de P00.
 | Autorización y auditoría | `SecurityContext` y `AuditService` de P05 | Requerir `staff:high_impact` para reset, estados y bajas |
 | Resultados parciales | `StaffRecord.steps` y contratos problem+json de P06/P07 | Mantener pasos y no marcar baja completa tras error crítico |
 | Notificación | `SecureNotifier` inyectable | Entregar token efímero sin contraseñas ni secretos en logs |
+
+## P09
+
+| Capacidad | Implementación reutilizada | Decisión |
+|---|---|---|
+| Cálculos del panel | `PanelLoadWorker` y funciones heredadas | Extraer solo normalización, exclusiones y buckets a funciones puras |
+| Consultas Graph | `UsersService` de P07/P08 | Añadir paginación bajo demanda, sin cargar el directorio al abrir |
+| Seguridad | `SecurityContext`, tenant y auditoría de P05/P08 | Requerir `staff:read` o `staff:export` y filtrar dominio en backend |
+| Exportaciones | `ui/report_exports.py` como referencia funcional | Implementar adaptador SaaS sin Qt y neutralizar fórmulas |

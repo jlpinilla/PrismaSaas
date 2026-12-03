@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from src.control_plane.control_plane import ControlPlane
 from src.security_core.core import AuditService, SecurityContext
+from src.staff.dashboard import PanelSummary, calculate_panel, relation_bucket
 
 
 class GraphOperationError(RuntimeError):
@@ -156,6 +157,16 @@ class UsersService:
             "/users?$select=id,displayName,givenName,surname,userPrincipalName,mail,accountEnabled,jobTitle,department"
             f"&$top={bounded_limit}&$filter=startsWith(displayName,'{escaped}')"
             f" or startsWith(mail,'{escaped}') or startsWith(userPrincipalName,'{escaped}')"
+        )
+        payload = self.client.request("GET", path)
+        return list(payload.get("value", []))[:bounded_limit], payload.get("@odata.nextLink")
+
+    def list_users(self, limit: int = 25, next_link: str | None = None) -> tuple[list[dict[str, Any]], str | None]:
+        """Obtiene una página de directorio bajo demanda, nunca el directorio completo."""
+        bounded_limit = max(1, min(limit, 50))
+        path = next_link or (
+            "/users?$select=id,displayName,userPrincipalName,mail,mailNickname,department,"
+            f"jobTitle,employeeId,accountEnabled&$top={bounded_limit}"
         )
         payload = self.client.request("GET", path)
         return list(payload.get("value", []))[:bounded_limit], payload.get("@odata.nextLink")
@@ -335,6 +346,50 @@ class StaffService:
         """Busca personal solo con permiso de lectura y resultados acotados."""
         context.require("staff:read", context.tenant.tenant_id)
         return self.users.search_users(query, limit, next_link)
+
+    def list(
+        self,
+        context: SecurityContext,
+        filters: dict[str, str | None],
+        limit: int,
+        next_link: str | None,
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """Lista personal aplicando filtros autorizados tras la página Graph."""
+        context.require("staff:read", context.tenant.tenant_id)
+        users, graph_next = self.users.list_users(limit, next_link)
+        allowed_domain = self.domain.casefold()
+        center_filter = (filters.get("center") or "").casefold()
+        job_filter = (filters.get("job_title") or "").casefold()
+        relation_filter = filters.get("relation")
+        state_filter = (filters.get("state") or "").casefold()
+        filtered: list[dict[str, Any]] = []
+        for user in users:
+            if str(user.get("userPrincipalName", "")).casefold().rsplit("@", 1)[-1] != allowed_domain:
+                continue
+            if center_filter and str(user.get("department", "")).casefold() != center_filter:
+                continue
+            if job_filter and str(user.get("jobTitle", "")).casefold() != job_filter:
+                continue
+            if state_filter:
+                expected = state_filter == "active"
+                if bool(user.get("accountEnabled", False)) != expected:
+                    continue
+            if relation_filter:
+                if relation_bucket(str(user.get("employeeId", ""))) != relation_filter:
+                    continue
+            filtered.append(user)
+        return filtered, graph_next
+
+    def panel(
+        self,
+        context: SecurityContext,
+        filters: dict[str, str | None],
+        limit: int,
+        next_link: str | None,
+    ) -> tuple[PanelSummary, str | None]:
+        """Calcula panel y métricas sobre una página ya autorizada."""
+        users, graph_next = self.list(context, filters, limit, next_link)
+        return calculate_panel(users, filters.get("center")), graph_next
 
     def update(
         self,

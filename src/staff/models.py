@@ -40,6 +40,14 @@ class StaffSearchResponse(BaseModel):
     next_link: str | None = None
 
 
+class StaffMetricsResponse(BaseModel):
+    """Indicadores autorizados del panel."""
+
+    total: int
+    metrics: dict[str, int]
+    unknown_relationship: int
+
+
 class StaffUpdateRequest(BaseModel):
     """Atributos editables de una cuenta sin permitir cambiar su identidad."""
 
