@@ -15,6 +15,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.responses import Response
 
+from src.assets.assets import AssetService, GlpiOperationError, InMemoryGlpiClient, TenantGlpiFactory
+from src.assets.models import AssetAssignmentRequest, AssetIncidentRequest, AssetSearchResponse, AssetSyncResponse
 from src.control_plane.control_plane import ControlPlane, LicenseAssignment, LicensePlan
 from src.domain.contracts import TenantContext
 from src.security_core.core import AuditService, RateLimiter, SecurityContext, new_correlation_id
@@ -82,6 +84,7 @@ def create_app(
     production: bool = False,
     staff_service: StaffService | None = None,
     retirement_service: StaffRetirementService | None = None,
+    asset_service: AssetService | None = None,
 ) -> FastAPI:
     """Crea la aplicación con documentación desactivable en producción."""
     app = FastAPI(
@@ -97,6 +100,7 @@ def create_app(
         configured_staff_service.users,
         configured_staff_service.audit,
     )
+    configured_asset_service = asset_service or _local_asset_service()
     notifier = InMemorySecureNotifier()
     exporter = StaffExporter()
 
@@ -193,6 +197,177 @@ def create_app(
         if not current.platform or "platform:read" not in current.scopes:
             raise HTTPException(status_code=403, detail="scope de plataforma requerido")
         return {"status": "ok", "timestamp": int(time.time())}
+
+    @app.get("/api/v1/assets", response_model=AssetSearchResponse)
+    def list_assets(
+        serial: str | None = None,
+        center_id: str | None = None,
+        user_id: str | None = None,
+        limit: int = 25,
+        next_link: str | None = None,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> AssetSearchResponse:
+        """Lista activos bajo demanda, filtrados por empresa y centro."""
+        try:
+            items, graph_next = configured_asset_service.list(
+                context,
+                serial=serial,
+                center_id=center_id,
+                user_id=user_id,
+                limit=limit,
+                next_link=next_link,
+            )
+        except (PermissionError, ValueError) as error:
+            raise HTTPException(
+                status_code=403 if isinstance(error, PermissionError) else 409,
+                detail=str(error),
+            ) from error
+        except GlpiOperationError as error:
+            raise HTTPException(
+                status_code=502 if error.status_code >= 500 else error.status_code,
+                detail=str(error),
+            ) from error
+        return AssetSearchResponse(items=items, next_link=graph_next)
+
+    @app.get("/api/v1/assets/{asset_id}")
+    def get_asset(
+        asset_id: str,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Devuelve la ficha del activo desde GLPI."""
+        try:
+            return configured_asset_service.get(
+                context, asset_id, request.headers.get("X-Correlation-ID", new_correlation_id())
+            )
+        except (PermissionError, ValueError, GlpiOperationError) as error:
+            if isinstance(error, GlpiOperationError):
+                raise HTTPException(
+                    status_code=502 if error.status_code >= 500 else error.status_code,
+                    detail=str(error),
+                ) from error
+            raise HTTPException(
+                status_code=403 if isinstance(error, PermissionError) else 409,
+                detail=str(error),
+            ) from error
+
+    @app.get("/api/v1/assets/{asset_id}/assignments")
+    def get_asset_assignment(
+        asset_id: str,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Consulta la asignación efectiva registrada en GLPI."""
+        try:
+            return configured_asset_service.assignments(
+                context, asset_id, request.headers.get("X-Correlation-ID", new_correlation_id())
+            )
+        except (PermissionError, ValueError, GlpiOperationError) as error:
+            if isinstance(error, GlpiOperationError):
+                raise HTTPException(
+                    status_code=502 if error.status_code >= 500 else error.status_code,
+                    detail=str(error),
+                ) from error
+            raise HTTPException(
+                status_code=403 if isinstance(error, PermissionError) else 409,
+                detail=str(error),
+            ) from error
+
+    @app.post("/api/v1/assets/{asset_id}/assignments")
+    def assign_asset(
+        asset_id: str,
+        body: AssetAssignmentRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Asigna un activo con actualización y lectura posterior de GLPI."""
+        try:
+            return configured_asset_service.assign(
+                context,
+                asset_id,
+                body.user_id,
+                body.center_id,
+                request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+        except (PermissionError, ValueError) as error:
+            raise HTTPException(
+                status_code=403 if isinstance(error, PermissionError) else 409,
+                detail=str(error),
+            ) from error
+        except GlpiOperationError as error:
+            raise HTTPException(
+                status_code=502 if error.status_code >= 500 else error.status_code,
+                detail=str(error),
+            ) from error
+
+    @app.post("/api/v1/assets/sync", response_model=AssetSyncResponse)
+    def sync_assets(
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> AssetSyncResponse:
+        """Reconcilia GLPI sin crear una copia maestra local."""
+        try:
+            result = configured_asset_service.sync(
+                context, request.headers.get("X-Correlation-ID", new_correlation_id())
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except GlpiOperationError as error:
+            raise HTTPException(
+                status_code=502 if error.status_code >= 500 else error.status_code,
+                detail=str(error),
+            ) from error
+        return AssetSyncResponse(**result)
+
+    @app.get("/api/v1/asset-incidents")
+    def list_asset_incidents(
+        asset_id: str,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Consulta incidencias GLPI de un activo autorizado."""
+        try:
+            return configured_asset_service.incidents(
+                context, asset_id, request.headers.get("X-Correlation-ID", new_correlation_id())
+            )
+        except (PermissionError, ValueError, GlpiOperationError) as error:
+            if isinstance(error, GlpiOperationError):
+                raise HTTPException(
+                    status_code=502 if error.status_code >= 500 else error.status_code,
+                    detail=str(error),
+                ) from error
+            raise HTTPException(
+                status_code=403 if isinstance(error, PermissionError) else 409,
+                detail=str(error),
+            ) from error
+
+    @app.post("/api/v1/asset-incidents")
+    def create_asset_incident(
+        asset_id: str,
+        body: AssetIncidentRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Crea una incidencia en GLPI, sin persistir el payload sensible."""
+        try:
+            return configured_asset_service.create_incident(
+                context,
+                asset_id,
+                body.title,
+                body.description,
+                body.center_id,
+                request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+        except (PermissionError, ValueError) as error:
+            raise HTTPException(
+                status_code=403 if isinstance(error, PermissionError) else 409,
+                detail=str(error),
+            ) from error
+        except GlpiOperationError as error:
+            raise HTTPException(
+                status_code=502 if error.status_code >= 500 else error.status_code,
+                detail=str(error),
+            ) from error
 
     @app.post("/api/v1/staff", response_model=StaffResponse, status_code=status.HTTP_201_CREATED)
     def create_staff(
@@ -499,6 +674,31 @@ def _local_staff_service() -> StaffService:
     )
     audit = AuditService()
     return StaffService(UsersService(graph, "example.test"), plane, audit, "example.test")
+
+
+def _local_asset_service() -> AssetService:
+    """Crea un adaptador GLPI local explícito para pruebas y desarrollo."""
+    plane = ControlPlane()
+    plane.create_company("tenant-a", "Tenant A")
+    plane.assign_license(
+        LicenseAssignment(
+            "tenant-a",
+            LicensePlan("assets-local", frozenset({"assets"}), {"assets": 100}),
+            time.time() + 3600,
+        )
+    )
+    glpi = InMemoryGlpiClient(
+        [
+            {
+                "id": "asset-1",
+                "serial": "SERIAL-001",
+                "name": "Portátil de pruebas",
+                "center_id": "center-1",
+                "state": "active",
+            }
+        ]
+    )
+    return AssetService(TenantGlpiFactory({"tenant-a": glpi}), plane, AuditService())
 
 
 app = create_app(production=os.getenv("PRISMASAAS_ENV") == "production")

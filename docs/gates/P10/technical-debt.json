@@ -1,0 +1,14 @@
+{
+  "phase": "P10",
+  "status": "non-blocking",
+  "items": [
+    {
+      "id": "P10-001",
+      "severity": "non-blocking",
+      "description": "El endpoint GLPI real y su almacén seguro de credenciales se conectarán al tenant MVP.",
+      "scope": "external-integration",
+      "owner": "platform",
+      "mitigation": "Validar initSession, permisos y lectura posterior con un tenant GLPI de prueba."
+    }
+  ]
+}

@@ -100,3 +100,13 @@ No se han creado workers, servicios ni repositorios de producto en P00.
 | `StaffService.list` / `panel` | `src/staff/staff.py` | Filtra tenant, dominio, centro, relación, puesto y estado |
 | `StaffExporter.export_csv` / `export_xls` / `export_pdf` | `src/staff/dashboard.py` | Exporta con caducidad y mitigación de formula injection |
 | `search_staff` / `staff_metrics` / `staff_report` | `src/api/app.py` | Publica listados, métricas y exportaciones auditadas |
+
+## P10
+
+| Función | Módulo | Responsabilidad |
+|---|---|---|
+| `GlpiApiClient.request` | `src/assets/glpi_client.py` | Ejecuta REST GLPI con sesión y tokens tenant-scoped |
+| `AssetService.list` / `get` | `src/assets/assets.py` | Consulta inventario paginado y fichas desde GLPI |
+| `AssetService.assign` | `src/assets/assets.py` | Actualiza asignaciones, verifica readback y expone parciales |
+| `AssetService.sync` | `src/assets/assets.py` | Reconcilia datos inconsistentes sin copia maestra |
+| Rutas de assets e incidencias | `src/api/app.py` | Publica contratos REST v1 tenant-scoped |

@@ -100,3 +100,12 @@ alcance de P00.
 | Consultas Graph | `UsersService` de P07/P08 | Añadir paginación bajo demanda, sin cargar el directorio al abrir |
 | Seguridad | `SecurityContext`, tenant y auditoría de P05/P08 | Requerir `staff:read` o `staff:export` y filtrar dominio en backend |
 | Exportaciones | `ui/report_exports.py` como referencia funcional | Implementar adaptador SaaS sin Qt y neutralizar fórmulas |
+
+## P10
+
+| Capacidad | Implementación reutilizada | Decisión |
+|---|---|---|
+| Cliente GLPI | Adaptación de `glpi/client.py` y `glpi/asset_service.py` del legado | Extraer HTTP y lectura posterior sin Qt, tokens ni sesiones compartidas |
+| Inventario | `AssetService` y `GlpiClient` | GLPI es fuente de verdad; no se crea inventario maestro paralelo |
+| Seguridad | `SecurityContext`, `ControlPlane` y `AuditService` | Aplicar tenant, centro, licencia y auditoría mínima |
+| Reconciliación | `AssetService.sync` | Idempotencia y errores parciales explícitos |
