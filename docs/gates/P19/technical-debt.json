@@ -1,0 +1,30 @@
+{
+  "phase": "P19",
+  "status": "blocking",
+  "items": [
+    {
+      "id": "P19-001",
+      "severity": "blocking",
+      "description": "No hay evidencia de backup/restore contra un almacenamiento persistente del producto.",
+      "scope": "operations",
+      "owner": "platform",
+      "mitigation": "Conectar el repositorio persistente y ejecutar backup, restauración aislada y prueba de integridad."
+    },
+    {
+      "id": "P19-002",
+      "severity": "blocking",
+      "description": "El frontend no tiene lockfile y no se pudo ejecutar npm audit/typecheck en este entorno.",
+      "scope": "supply-chain",
+      "owner": "frontend",
+      "mitigation": "Generar y revisar package-lock.json, ejecutar SCA/typecheck y adjuntar el resultado al gate."
+    },
+    {
+      "id": "P19-003",
+      "severity": "blocking",
+      "description": "No hay artefactos versionados de contenedor ni del agente local para escaneo y firma.",
+      "scope": "release-integrity",
+      "owner": "platform",
+      "mitigation": "Publicar artefactos reproducibles, generar SBOM resuelto y firmar hashes antes de desplegar."
+    }
+  ]
+}

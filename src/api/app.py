@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import hmac
+import json
 import os
 import secrets
 import time
@@ -145,11 +147,57 @@ class IsoEvidenceRequest(BaseModel):
     expires_at: str | None = None
 
 
-def parse_bearer(authorization: str | None) -> ApiPrincipal:
-    """Deriva un principal de un token de prueba sin aceptar tenant headers."""
+def _decode_signed_token(token: str) -> ApiPrincipal:
+    """Valida un token HMAC compacto con claims de identidad y caducidad."""
+    parts = token.split(".")
+    if len(parts) != 3:
+        raise HTTPException(status_code=401, detail="credencial inválida")
+    encoded_payload, encoded_signature = parts[1], parts[2]
+    secret = os.environ.get("PRISMASAAS_AUTH_SECRET")
+    if not secret:
+        raise HTTPException(status_code=503, detail="verificador de identidad no configurado")
+    try:
+        signature = base64.urlsafe_b64decode(encoded_signature + "===")
+        expected = hmac.new(
+            secret.encode("utf-8"),
+            parts[0].encode("ascii") + b"." + encoded_payload.encode("ascii"),
+            hashlib.sha256,
+        ).digest()
+        payload = json.loads(base64.urlsafe_b64decode(encoded_payload + "==="))
+    except (ValueError, UnicodeError, json.JSONDecodeError, binascii.Error) as error:
+        raise HTTPException(status_code=401, detail="credencial inválida") from error
+    if not hmac.compare_digest(signature, expected) or parts[0] != "v1":
+        raise HTTPException(status_code=401, detail="credencial inválida")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=401, detail="credencial inválida")
+    now = int(time.time())
+    if (
+        not isinstance(payload.get("sub"), str)
+        or not isinstance(payload.get("exp"), int)
+        or payload["exp"] <= now
+        or payload.get("iss") != "prismasaas-identity"
+        or payload.get("aud") != "prismasaas-api"
+    ):
+        raise HTTPException(status_code=401, detail="credencial inválida")
+    tenant_id = payload.get("tenant")
+    platform = payload.get("platform") is True
+    if platform:
+        tenant_id = None
+    if tenant_id is not None and not isinstance(tenant_id, str):
+        raise HTTPException(status_code=401, detail="credencial inválida")
+    scopes = payload.get("scope", [])
+    if not isinstance(scopes, list) or not all(isinstance(scope, str) for scope in scopes):
+        raise HTTPException(status_code=401, detail="credencial inválida")
+    return ApiPrincipal(payload["sub"], tenant_id, frozenset(scopes), platform)
+
+
+def parse_bearer(authorization: str | None, *, allow_test_tokens: bool = False) -> ApiPrincipal:
+    """Valida identidad firmada; el formato legacy solo existe en tests explícitos."""
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="credencial requerida")
     token = authorization.removeprefix("Bearer ")
+    if not allow_test_tokens:
+        return _decode_signed_token(token)
     parts = token.split("|")
     if len(parts) != 3:
         raise HTTPException(status_code=401, detail="credencial inválida")
@@ -170,6 +218,7 @@ def create_app(
     student_service: StudentAccountService | None = None,
     audit_service: AuditService | None = None,
     iso_service: IsoComplianceService | None = None,
+    allow_test_tokens: bool | None = None,
 ) -> FastAPI:
     """Crea la aplicación con documentación desactivable en producción."""
     app = FastAPI(
@@ -212,6 +261,11 @@ def create_app(
         shared_audit,
     )
     configured_iso_service = iso_service or IsoComplianceService(shared_audit)
+    test_tokens_enabled = (
+        bool(allow_test_tokens)
+        if allow_test_tokens is not None
+        else os.environ.get("PRISMASAAS_TEST_AUTH") == "1"
+    ) and not production
     notifier = InMemorySecureNotifier()
     exporter = StaffExporter()
 
@@ -242,7 +296,10 @@ def create_app(
         """Transforma errores HTTP en problem+json sanitizado."""
         correlation_id = request.headers.get("X-Correlation-ID", new_correlation_id())
         try:
-            current = parse_bearer(request.headers.get("Authorization"))
+            current = parse_bearer(
+                request.headers.get("Authorization"),
+                allow_test_tokens=test_tokens_enabled,
+            )
             if current.tenant_id is not None:
                 shared_audit.record_event(
                     tenant_id=current.tenant_id,
@@ -269,7 +326,7 @@ def create_app(
 
     def principal(authorization: str | None = Header(default=None)) -> ApiPrincipal:
         """Obtiene el principal exclusivamente del token de autorización."""
-        current = parse_bearer(authorization)
+        current = parse_bearer(authorization, allow_test_tokens=test_tokens_enabled)
         if current.tenant_id is not None:
             shared_audit.record_event(
                 tenant_id=current.tenant_id,

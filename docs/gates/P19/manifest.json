@@ -1,0 +1,26 @@
+{
+  "phase": "P19",
+  "status": "BLOCKED",
+  "commit": "$GIT_HEAD",
+  "branch": "$GIT_BRANCH",
+  "evidence": [
+    {
+      "path": "docs/gates/P19/evidence.md",
+      "sha256": "f9fde1111c4175b78ec109b096d00503fc26887ad7bff62df2a130292c9906b9"
+    },
+    {
+      "path": "docs/gates/P19/technical-debt.json",
+      "sha256": "68903bc9ce414add142d6c2091e5da47e3c88a51cfc2448d2b016374b68d59a2"
+    },
+    {
+      "path": "docs/security/sbom.cyclonedx.json",
+      "sha256": "0c1c6b7b3b48200512339c4b2ebfd106bc9f64310b0536e815a88da545b41d47"
+    }
+  ],
+  "ci_receipt": "docs/gates/P19/ci-receipt.json",
+  "validation": {
+    "automated": true,
+    "ci_required": true
+  },
+  "manifest_hash": "6755e5043deb7c13d86671617b233d5cad47acda1959c1a1c55811a348810c25"
+}

@@ -191,6 +191,25 @@ jobs:
         run: |
           cp "$CI_RECEIPT_PATH" docs/gates/P18/ci-receipt.json
           python tools/gates/verify_gate.py --phase P18 --strict --require-ci-receipt
+      - name: Generate P19 SBOM
+        run: python tools/release/generate_sbom.py
+      - name: Validate P19 release candidate
+        run: |
+          python -m pytest -q
+          ruff check tools tests src
+          mypy tools src alembic
+          python -m pip_audit --requirement requirements.txt
+          python tools/gates/verify_gate.py --phase P19 --strict
+      - name: Create P19 CI receipt
+        if: ${{ success() }}
+        run: python tools/gates/create_ci_receipt.py --phase P19 --output "$RUNNER_TEMP/p19-ci-receipt.json"
+      - name: Verify P19 gate
+        if: ${{ success() }}
+        env:
+          CI_RECEIPT_PATH: ${{ runner.temp }}/p19-ci-receipt.json
+        run: |
+          cp "$CI_RECEIPT_PATH" docs/gates/P19/ci-receipt.json
+          python tools/gates/verify_gate.py --phase P19 --strict --require-ci-receipt
       - name: Upload gate evidence
         uses: actions/upload-artifact@v4
         with:
@@ -215,3 +234,4 @@ jobs:
             docs/gates/P16/ci-receipt.json
             docs/gates/P17/ci-receipt.json
             docs/gates/P18/ci-receipt.json
+            docs/gates/P19/ci-receipt.json
