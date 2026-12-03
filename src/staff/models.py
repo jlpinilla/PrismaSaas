@@ -1,4 +1,4 @@
-"""Modelos de entrada y salida del contrato de alta de personal."""
+"""Modelos de entrada, gestión y salida del contrato de personal."""
 
 from __future__ import annotations
 
@@ -31,3 +31,49 @@ class StaffResponse(BaseModel):
     graph_user_id: str
     status: str
     steps: list[dict[str, str]]
+
+
+class StaffSearchResponse(BaseModel):
+    """Página acotada de resultados de personal."""
+
+    items: list[dict[str, Any]]
+    next_link: str | None = None
+
+
+class StaffUpdateRequest(BaseModel):
+    """Atributos editables de una cuenta sin permitir cambiar su identidad."""
+
+    display_name: str | None = Field(default=None, min_length=1, max_length=200)
+    job_title: str | None = Field(default=None, min_length=1, max_length=150)
+    department: str | None = Field(default=None, min_length=1, max_length=150)
+    center_id: str | None = Field(default=None, min_length=1, max_length=100)
+    manager_id: str | None = Field(default=None, min_length=1, max_length=100)
+    photo_base64: str | None = Field(default=None, max_length=200000)
+
+
+class StaffStateRequest(BaseModel):
+    """Solicitud de cambio de estado con razón auditable."""
+
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class StaffOperationResponse(BaseModel):
+    """Resultado de una mutación con pasos parciales y estado final."""
+
+    staff_id: str
+    status: str
+    steps: list[dict[str, str]]
+
+
+class PasswordResetResponse(BaseModel):
+    """Resultado sanitizado de un reset sin incluir el secreto de entrega."""
+
+    staff_id: str
+    status: str
+    delivery_id: str
+
+
+class PasswordResetRequest(BaseModel):
+    """Destino autorizado para entregar un enlace de recuperación."""
+
+    recipient: str = Field(min_length=3, max_length=320)

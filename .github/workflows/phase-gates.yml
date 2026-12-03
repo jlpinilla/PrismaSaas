@@ -103,6 +103,14 @@ jobs:
         run: |
           cp "$CI_RECEIPT_PATH" docs/gates/P07/ci-receipt.json
           python tools/gates/verify_gate.py --phase P07 --strict --require-ci-receipt
+      - name: Create P08 CI receipt
+        run: python tools/gates/create_ci_receipt.py --phase P08 --output "$RUNNER_TEMP/p08-ci-receipt.json"
+      - name: Verify P08 gate
+        env:
+          CI_RECEIPT_PATH: ${{ runner.temp }}/p08-ci-receipt.json
+        run: |
+          cp "$CI_RECEIPT_PATH" docs/gates/P08/ci-receipt.json
+          python tools/gates/verify_gate.py --phase P08 --strict --require-ci-receipt
       - name: Upload gate evidence
         uses: actions/upload-artifact@v4
         with:
@@ -116,3 +124,4 @@ jobs:
             docs/gates/P05/ci-receipt.json
             docs/gates/P06/ci-receipt.json
             docs/gates/P07/ci-receipt.json
+            docs/gates/P08/ci-receipt.json

@@ -17,8 +17,24 @@ from starlette.responses import Response
 from src.control_plane.control_plane import ControlPlane, LicenseAssignment, LicensePlan
 from src.domain.contracts import TenantContext
 from src.security_core.core import AuditService, RateLimiter, SecurityContext, new_correlation_id
-from src.staff.models import StaffRequest, StaffResponse
-from src.staff.staff import GraphOperationError, InMemoryGraphClient, StaffService, UsersService
+from src.staff.models import (
+    PasswordResetRequest,
+    PasswordResetResponse,
+    StaffOperationResponse,
+    StaffRequest,
+    StaffResponse,
+    StaffSearchResponse,
+    StaffStateRequest,
+    StaffUpdateRequest,
+)
+from src.staff.staff import (
+    GraphOperationError,
+    InMemoryGraphClient,
+    InMemorySecureNotifier,
+    StaffRetirementService,
+    StaffService,
+    UsersService,
+)
 
 
 @dataclass(frozen=True)
@@ -59,7 +75,11 @@ def parse_bearer(authorization: str | None) -> ApiPrincipal:
     return ApiPrincipal(subject, None if tenant_id == "platform" else tenant_id, scopes, tenant_id == "platform")
 
 
-def create_app(production: bool = False, staff_service: StaffService | None = None) -> FastAPI:
+def create_app(
+    production: bool = False,
+    staff_service: StaffService | None = None,
+    retirement_service: StaffRetirementService | None = None,
+) -> FastAPI:
     """Crea la aplicación con documentación desactivable en producción."""
     app = FastAPI(
         title="PrismaSaaS API",
@@ -70,6 +90,11 @@ def create_app(production: bool = False, staff_service: StaffService | None = No
     limiter = RateLimiter(60, 60)
     idempotency: dict[str, JobResponse] = {}
     configured_staff_service = staff_service or _local_staff_service()
+    configured_retirement_service = retirement_service or StaffRetirementService(
+        configured_staff_service.users,
+        configured_staff_service.audit,
+    )
+    notifier = InMemorySecureNotifier()
 
     @app.middleware("http")
     async def security_middleware(
@@ -214,6 +239,154 @@ def create_app(production: bool = False, staff_service: StaffService | None = No
             status=record.status,
             steps=list(record.steps),
         )
+
+    @app.get("/api/v1/staff", response_model=StaffSearchResponse)
+    def search_staff(
+        query: str,
+        limit: int = 25,
+        next_link: str | None = None,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> StaffSearchResponse:
+        """Busca por nombre, correo o UPN con límites backend."""
+        try:
+            items, graph_next = configured_staff_service.search(context, query, limit, next_link)
+        except (PermissionError, ValueError) as error:
+            raise HTTPException(
+                status_code=403 if isinstance(error, PermissionError) else 400,
+                detail=str(error),
+            ) from error
+        return StaffSearchResponse(items=items, next_link=graph_next)
+
+    @app.patch("/api/v1/staff/{staff_id}", response_model=StaffOperationResponse)
+    def update_staff(
+        staff_id: str,
+        body: StaffUpdateRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> StaffOperationResponse:
+        """Edita atributos permitidos y manager con autorización de backend."""
+        try:
+            result = configured_staff_service.update(
+                context,
+                staff_id,
+                body.model_dump(exclude_none=True),
+                request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+        except (PermissionError, ValueError, LookupError) as error:
+            code = 403 if isinstance(error, PermissionError) else 404 if isinstance(error, LookupError) else 400
+            raise HTTPException(status_code=code, detail=str(error)) from error
+        return StaffOperationResponse(staff_id=result.staff_id, status=result.status, steps=list(result.steps))
+
+    @app.post("/api/v1/staff/{staff_id}/password-reset", response_model=PasswordResetResponse)
+    def reset_staff_password(
+        staff_id: str,
+        body: PasswordResetRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> PasswordResetResponse:
+        """Inicia reset seguro, revoca sesiones y nunca devuelve la contraseña."""
+        try:
+            result = configured_staff_service.reset_password(
+                context,
+                staff_id,
+                notifier,
+                body.recipient,
+                request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+        except (PermissionError, LookupError, GraphOperationError) as error:
+            raise HTTPException(
+                status_code=403 if isinstance(error, PermissionError) else 502,
+                detail=str(error),
+            ) from error
+        return PasswordResetResponse(
+            staff_id=result.staff_id,
+            status=result.status,
+            delivery_id=result.delivery_id,
+        )
+
+    @app.post("/api/v1/staff/{staff_id}/retire", response_model=StaffOperationResponse)
+    def retire_staff(
+        staff_id: str,
+        body: StaffStateRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> StaffOperationResponse:
+        """Deshabilita, revoca sesiones y deja evidencia de la baja."""
+        try:
+            record = configured_staff_service.get(
+                context,
+                staff_id,
+                request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+            result = configured_retirement_service.retire(
+                context,
+                staff_id,
+                record.graph_user_id,
+                body.reason,
+                request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+        except (PermissionError, ValueError, LookupError, GraphOperationError) as error:
+            raise HTTPException(
+                status_code=403 if isinstance(error, PermissionError) else 502,
+                detail=str(error),
+            ) from error
+        return StaffOperationResponse(staff_id=result.staff_id, status=result.status, steps=list(result.steps))
+
+    @app.post("/api/v1/staff/{staff_id}/enable", response_model=StaffOperationResponse)
+    def enable_staff(
+        staff_id: str,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> StaffOperationResponse:
+        """Habilita una cuenta con permiso específico de alto impacto."""
+        try:
+            result = configured_staff_service.change_enabled(
+                context,
+                staff_id,
+                True,
+                request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+        except (PermissionError, LookupError, GraphOperationError) as error:
+            error_status = (
+                403
+                if isinstance(error, PermissionError)
+                else 404
+                if isinstance(error, LookupError)
+                else 502
+            )
+            raise HTTPException(
+                status_code=error_status,
+                detail=str(error),
+            ) from error
+        return StaffOperationResponse(staff_id=result.staff_id, status=result.status, steps=list(result.steps))
+
+    @app.post("/api/v1/staff/{staff_id}/disable", response_model=StaffOperationResponse)
+    def disable_staff(
+        staff_id: str,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> StaffOperationResponse:
+        """Deshabilita una cuenta con permiso específico de alto impacto."""
+        try:
+            result = configured_staff_service.change_enabled(
+                context,
+                staff_id,
+                False,
+                request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+        except (PermissionError, LookupError, GraphOperationError) as error:
+            error_status = (
+                403
+                if isinstance(error, PermissionError)
+                else 404
+                if isinstance(error, LookupError)
+                else 502
+            )
+            raise HTTPException(
+                status_code=error_status,
+                detail=str(error),
+            ) from error
+        return StaffOperationResponse(staff_id=result.staff_id, status=result.status, steps=list(result.steps))
 
     return app
 

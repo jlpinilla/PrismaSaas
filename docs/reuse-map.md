@@ -82,3 +82,12 @@ alcance de P00.
 | Mapeo de usuario | Adaptación SaaS de `utils/user_mapper.py` del legado | Separar Qt y eliminar `passwordProfile`; una única fachada `UserMapper` |
 | Servicio Graph | Adaptación SaaS de `graph/users_service.py` del legado | Reutilizar dominio verificado, duplicados y cliente inyectado; no duplicar lógica en la ruta |
 | API y errores | `create_app`, problem+json y principal de P06 | Añadir `/api/v1/staff` con scopes derivados del Bearer |
+
+## P08
+
+| Capacidad | Implementación reutilizada | Decisión |
+|---|---|---|
+| Cliente Graph y mapeo | `UsersService` y `UserMapper` de P07 | Extender una única fachada; no duplicar llamadas Graph en rutas |
+| Autorización y auditoría | `SecurityContext` y `AuditService` de P05 | Requerir `staff:high_impact` para reset, estados y bajas |
+| Resultados parciales | `StaffRecord.steps` y contratos problem+json de P06/P07 | Mantener pasos y no marcar baja completa tras error crítico |
+| Notificación | `SecureNotifier` inyectable | Entregar token efímero sin contraseñas ni secretos en logs |

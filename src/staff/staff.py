@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import secrets
+from base64 import b64decode
 from dataclasses import dataclass
 from typing import Any, Protocol
 from uuid import uuid4
@@ -25,6 +27,13 @@ class GraphClient(Protocol):
 
     def request(self, method: str, path: str, json: dict[str, Any] | None = None) -> dict[str, Any]:
         """Ejecuta una petición Graph ya autenticada para el tenant activo."""
+
+
+class SecureNotifier(Protocol):
+    """Canal autorizado para entregar un enlace de recuperación de un solo uso."""
+
+    def send_password_reset(self, recipient: str, token: str) -> str:
+        """Entrega un token efímero sin incluir contraseñas."""
 
 
 class UserMapper:
@@ -131,6 +140,70 @@ class UsersService:
         path = f"/users/{user_id}?$select=id,displayName,userPrincipalName,jobTitle,department"
         return self.client.request("GET", path)
 
+    def search_users(
+        self,
+        query: str,
+        limit: int = 25,
+        next_link: str | None = None,
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """Busca por nombre, correo o UPN con límite y paginación Graph."""
+        bounded_limit = max(1, min(limit, 50))
+        normalized = " ".join(query.split()).strip()
+        if not normalized:
+            raise ValueError("la búsqueda requiere nombre, correo o UPN")
+        escaped = normalized.replace("'", "''")
+        path = next_link or (
+            "/users?$select=id,displayName,givenName,surname,userPrincipalName,mail,accountEnabled,jobTitle,department"
+            f"&$top={bounded_limit}&$filter=startsWith(displayName,'{escaped}')"
+            f" or startsWith(mail,'{escaped}') or startsWith(userPrincipalName,'{escaped}')"
+        )
+        payload = self.client.request("GET", path)
+        return list(payload.get("value", []))[:bounded_limit], payload.get("@odata.nextLink")
+
+    def update_user(self, user_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        """Actualiza atributos Graph permitidos por el backend."""
+        if not changes:
+            raise ValueError("no hay atributos para actualizar")
+        return self.client.request("PATCH", f"/users/{user_id}", json=changes)
+
+    def set_enabled(self, user_id: str, enabled: bool) -> dict[str, Any]:
+        """Habilita o deshabilita una cuenta sin borrar evidencias."""
+        return self.update_user(user_id, {"accountEnabled": enabled})
+
+    def revoke_sessions(self, user_id: str) -> dict[str, Any]:
+        """Revoca sesiones activas después de una baja o reset."""
+        return self.client.request("POST", f"/users/{user_id}/revokeSignInSessions")
+
+    def assign_manager(self, user_id: str, manager_id: str) -> dict[str, Any]:
+        """Asigna responsable mediante la referencia de manager de Graph."""
+        return self.client.request(
+            "PUT",
+            f"/users/{user_id}/manager/$ref",
+            json={"@odata.id": f"https://graph.microsoft.com/v1.0/users/{manager_id}"},
+        )
+
+    def update_photo(self, user_id: str, photo_base64: str) -> dict[str, Any]:
+        """Valida una fotografía codificada y la entrega al endpoint Graph."""
+        try:
+            photo = b64decode(photo_base64, validate=True)
+        except ValueError as error:
+            raise ValueError("fotografía base64 inválida") from error
+        if not photo or len(photo) > 4 * 1024 * 1024:
+            raise ValueError("fotografía fuera de límites")
+        return self.client.request("PUT", f"/users/{user_id}/photo/$value", json={"content": photo_base64})
+
+    def reset_password(self, user_id: str, temporary_password: str) -> dict[str, Any]:
+        """Ejecuta el cambio Graph usando un secreto que nunca se registra."""
+        return self.update_user(
+            user_id,
+            {
+                "passwordProfile": {
+                    "password": temporary_password,
+                    "forceChangePasswordNextSignIn": True,
+                }
+            },
+        )
+
 
 class InMemoryGraphClient:
     """Adaptador local explícito para pruebas sin afirmar integración externa."""
@@ -156,6 +229,18 @@ class InMemoryGraphClient:
             result = {"id": user_id, **json}
             self.users[user_id] = result
             return result
+        if method == "PATCH" and path.startswith("/users/") and json is not None:
+            user_id = path.split("/")[2]
+            if user_id not in self.users:
+                raise GraphOperationError(404, "usuario no encontrado")
+            self.users[user_id].update(json)
+            return self.users[user_id]
+        if method == "POST" and path.endswith("/revokeSignInSessions"):
+            return {"value": True}
+        if method == "PUT" and path.endswith("/manager/$ref"):
+            return {"value": True}
+        if method == "PUT" and path.endswith("/photo/$value"):
+            return {"value": True}
         raise GraphOperationError(400, "operación Graph no soportada")
 
 
@@ -239,3 +324,159 @@ class StaffService:
                 self.audit.record(context, "staff.read", staff_id, correlation_id)
                 return record
         raise LookupError("personal no encontrado")
+
+    def search(
+        self,
+        context: SecurityContext,
+        query: str,
+        limit: int,
+        next_link: str | None,
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """Busca personal solo con permiso de lectura y resultados acotados."""
+        context.require("staff:read", context.tenant.tenant_id)
+        return self.users.search_users(query, limit, next_link)
+
+    def update(
+        self,
+        context: SecurityContext,
+        staff_id: str,
+        changes: dict[str, Any],
+        correlation_id: str,
+    ) -> StaffOperation:
+        """Edita atributos permitidos y devuelve pasos sin ocultar fallos."""
+        context.require("staff:write", context.tenant.tenant_id)
+        record = self.get(context, staff_id, correlation_id)
+        if context.center_id is not None and changes.get("center_id") not in (None, context.center_id):
+            raise PermissionError("centro no autorizado")
+        field_names = {
+            "display_name": "displayName",
+            "job_title": "jobTitle",
+            "department": "department",
+            "center_id": "officeLocation",
+        }
+        graph_changes = {
+            field_names[key]: value
+            for key, value in changes.items()
+            if value is not None and key in field_names
+        }
+        steps: list[dict[str, str]] = []
+        if graph_changes:
+            self.users.update_user(record.graph_user_id, graph_changes)
+            steps.append({"name": "attributes", "status": "completed"})
+        manager_id = changes.get("manager_id")
+        if manager_id:
+            self.users.assign_manager(record.graph_user_id, str(manager_id))
+            steps.append({"name": "manager", "status": "completed"})
+        photo = changes.get("photo_base64")
+        if photo:
+            self.users.update_photo(record.graph_user_id, str(photo))
+            steps.append({"name": "photo", "status": "completed"})
+        if not steps:
+            raise ValueError("no hay cambios permitidos")
+        self.audit.record(context, "staff.updated", staff_id, correlation_id)
+        return StaffOperation(staff_id, "completed", tuple(steps))
+
+    def change_enabled(
+        self,
+        context: SecurityContext,
+        staff_id: str,
+        enabled: bool,
+        correlation_id: str,
+    ) -> StaffOperation:
+        """Habilita o deshabilita una cuenta con permiso de alto impacto."""
+        context.require("staff:high_impact", context.tenant.tenant_id)
+        record = self.get(context, staff_id, correlation_id)
+        self.users.set_enabled(record.graph_user_id, enabled)
+        status = "enabled" if enabled else "disabled"
+        self.audit.record(context, f"staff.{status}", staff_id, correlation_id)
+        return StaffOperation(staff_id, status, ({"name": "account", "status": "completed"},))
+
+    def reset_password(
+        self,
+        context: SecurityContext,
+        staff_id: str,
+        notifier: SecureNotifier,
+        recipient: str,
+        correlation_id: str,
+    ) -> PasswordReset:
+        """Genera una entrega segura, revoca sesiones y nunca devuelve la contraseña."""
+        context.require("staff:high_impact", context.tenant.tenant_id)
+        record = self.get(context, staff_id, correlation_id)
+        token = secrets.token_urlsafe(32)
+        delivery_id = notifier.send_password_reset(recipient, token)
+        self.users.revoke_sessions(record.graph_user_id)
+        self.audit.record(context, "staff.password_reset", staff_id, correlation_id)
+        return PasswordReset(staff_id, "completed", delivery_id)
+
+
+@dataclass(frozen=True)
+class StaffOperation:
+    """Resultado de una edición con pasos confirmados."""
+
+    staff_id: str
+    status: str
+    steps: tuple[dict[str, str], ...]
+
+
+@dataclass(frozen=True)
+class PasswordReset:
+    """Resultado de reset que no contiene el token ni la contraseña."""
+
+    staff_id: str
+    status: str
+    delivery_id: str
+
+
+class StaffRetirementService:
+    """Máquina de estados idempotente para jubilación y baja de personal."""
+
+    def __init__(self, users: UsersService, audit: AuditService) -> None:
+        """Inicializa workflows efímeros y desacoplados del ciclo HTTP."""
+        self.users = users
+        self.audit = audit
+        self._workflows: dict[str, StaffOperation] = {}
+
+    def retire(
+        self,
+        context: SecurityContext,
+        staff_id: str,
+        graph_user_id: str,
+        reason: str,
+        correlation_id: str,
+    ) -> StaffOperation:
+        """Ejecuta baja lógica; un fallo crítico impide marcarla completada."""
+        context.require("staff:high_impact", context.tenant.tenant_id)
+        if not reason.strip():
+            raise ValueError("motivo de baja requerido")
+        existing = self._workflows.get(f"{context.tenant.tenant_id}:{staff_id}")
+        if existing is not None:
+            return existing
+        steps: list[dict[str, str]] = []
+        try:
+            self.users.set_enabled(graph_user_id, False)
+            steps.append({"name": "disable", "status": "completed"})
+            self.users.revoke_sessions(graph_user_id)
+            steps.append({"name": "revoke_sessions", "status": "completed"})
+        except GraphOperationError as error:
+            steps.append({"name": "critical", "status": f"failed:{error.status_code}"})
+            result = StaffOperation(staff_id, "partial", tuple(steps))
+            self._workflows[f"{context.tenant.tenant_id}:{staff_id}"] = result
+            return result
+        result = StaffOperation(staff_id, "retired", tuple(steps))
+        self._workflows[f"{context.tenant.tenant_id}:{staff_id}"] = result
+        self.audit.record(context, "staff.retired", staff_id, correlation_id)
+        return result
+
+
+class InMemorySecureNotifier:
+    """Notificador local que permite probar el flujo sin enviar correo real."""
+
+    def __init__(self) -> None:
+        """Inicializa entregas auditables sin conservar el token."""
+        self.deliveries: list[dict[str, str]] = []
+
+    def send_password_reset(self, recipient: str, token: str) -> str:
+        """Registra solo el destinatario y descarta el token tras la entrega."""
+        delivery_id = str(uuid4())
+        self.deliveries.append({"delivery_id": delivery_id, "recipient": recipient})
+        return delivery_id

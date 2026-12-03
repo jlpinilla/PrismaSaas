@@ -1,0 +1,14 @@
+{
+  "phase": "P08",
+  "status": "non-blocking",
+  "items": [
+    {
+      "id": "P08-001",
+      "severity": "non-blocking",
+      "description": "Graph y el notificador autorizado aún no están conectados a credenciales de un tenant MVP.",
+      "scope": "external-integration",
+      "owner": "platform",
+      "mitigation": "Validar los adaptadores contra el tenant de pruebas antes de producción."
+    }
+  ]
+}

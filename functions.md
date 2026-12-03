@@ -79,3 +79,14 @@ No se han creado workers, servicios ni repositorios de producto en P00.
 | `UsersService.create_user` | `src/staff/staff.py` | Ejecuta la creación Graph mediante cliente inyectado |
 | `StaffService.create` / `get` | `src/staff/staff.py` | Valida permisos, licencia, dominio, duplicados, pasos y auditoría |
 | `create_staff` / `get_staff` | `src/api/app.py` | Publica el contrato REST v1 de docentes y PAS |
+
+## P08
+
+| Función | Módulo | Responsabilidad |
+|---|---|---|
+| `UsersService.search_users` | `src/staff/staff.py` | Busca por nombre, correo o UPN con límites y `nextLink` |
+| `UsersService.update_user` / `assign_manager` / `update_photo` | `src/staff/staff.py` | Centraliza edición Graph y validación de fotografía |
+| `UsersService.reset_password` / `revoke_sessions` | `src/staff/staff.py` | Ejecuta cambio Graph y revoca sesiones |
+| `StaffService.update` / `change_enabled` / `reset_password` | `src/staff/staff.py` | Aplica scopes, ámbito, entrega segura y auditoría |
+| `StaffRetirementService.retire` | `src/staff/staff.py` | Máquina de baja idempotente con estados parciales |
+| Rutas de gestión staff | `src/api/app.py` | Expone búsqueda, mutaciones, reset, estados y jubilación |
