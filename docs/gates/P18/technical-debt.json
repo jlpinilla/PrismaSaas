@@ -1,0 +1,22 @@
+{
+  "phase": "P18",
+  "status": "non-blocking",
+  "items": [
+    {
+      "id": "P18-001",
+      "severity": "non-blocking",
+      "description": "El catálogo, riesgos y evidencias usan almacenamiento in-memory en el MVP.",
+      "scope": "persistence",
+      "owner": "platform",
+      "mitigation": "Conectar un repositorio duradero con controles de integridad, retención y acceso de auditoría antes de producción."
+    },
+    {
+      "id": "P18-002",
+      "severity": "non-blocking",
+      "description": "La relación entre controles y fuentes externas se expresa mediante procedencia de auditoría, no mediante un motor automático de conformidad.",
+      "scope": "compliance-interpretation",
+      "owner": "security",
+      "mitigation": "Definir relaciones y criterios aprobados por el responsable de seguridad sin generar conclusiones infundadas."
+    }
+  ]
+}

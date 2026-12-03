@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import os
 import secrets
@@ -36,6 +37,7 @@ from src.assets.models import (
     SignatureSessionResponse,
 )
 from src.assets.movements import MovementRecord, MovementService, PrivateDocumentStore
+from src.compliance.iso import IsoComplianceService
 from src.control_plane.control_plane import ControlPlane, LicenseAssignment, LicensePlan
 from src.domain.contracts import TenantContext
 from src.nfc.models import (
@@ -123,6 +125,26 @@ class ResourceResponse(BaseModel):
     etag: str
 
 
+class IsoRiskRequest(BaseModel):
+    """Alta de riesgo ISO con procedencia explícita."""
+
+    title: str
+    owner: str
+    severity: str
+    control_code: str | None = None
+    due_date: str | None = None
+
+
+class IsoEvidenceRequest(BaseModel):
+    """Evidencia codificada sin permitir payloads arbitrarios en auditoría."""
+
+    control_code: str
+    title: str
+    source: str
+    content_base64: str
+    expires_at: str | None = None
+
+
 def parse_bearer(authorization: str | None) -> ApiPrincipal:
     """Deriva un principal de un token de prueba sin aceptar tenant headers."""
     if not authorization or not authorization.startswith("Bearer "):
@@ -147,6 +169,7 @@ def create_app(
     alexia_service: AlexiaService | None = None,
     student_service: StudentAccountService | None = None,
     audit_service: AuditService | None = None,
+    iso_service: IsoComplianceService | None = None,
 ) -> FastAPI:
     """Crea la aplicación con documentación desactivable en producción."""
     app = FastAPI(
@@ -188,6 +211,7 @@ def create_app(
         InMemoryStudentOffboardingNotifier(),
         shared_audit,
     )
+    configured_iso_service = iso_service or IsoComplianceService(shared_audit)
     notifier = InMemorySecureNotifier()
     exporter = StaffExporter()
 
@@ -837,6 +861,119 @@ def create_app(
             media_type="text/csv",
             headers={"Content-Disposition": "attachment; filename=audit-events.csv"},
         )
+
+    @app.get("/api/v1/iso/controls")
+    def list_iso_controls(
+        status_filter: str | None = None,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        try:
+            controls = configured_iso_service.list_controls(context, status_filter)
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        return {"items": [asdict(control) for control in controls], "total": len(controls)}
+
+    @app.post("/api/v1/iso/evidences", status_code=status.HTTP_201_CREATED)
+    def create_iso_evidence(
+        body: IsoEvidenceRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        try:
+            content = base64.b64decode(body.content_base64, validate=True)
+            evidence = configured_iso_service.add_evidence(
+                context,
+                control_code=body.control_code,
+                title=body.title,
+                source=body.source,
+                content=content,
+                expires_at=body.expires_at,
+                correlation_id=request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except (ValueError, binascii.Error) as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        return {
+            "evidence_id": evidence.evidence_id,
+            "tenant_id": evidence.tenant_id,
+            "control_code": evidence.control_code,
+            "title": evidence.title,
+            "source": evidence.source,
+            "content_hash": evidence.content_hash,
+            "created_at": evidence.created_at,
+            "expires_at": evidence.expires_at,
+        }
+
+    @app.get("/api/v1/iso/evidences")
+    def list_iso_evidence(
+        control_code: str | None = None,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        try:
+            evidence = configured_iso_service.list_evidence(context, control_code)
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        return {
+            "items": [
+                {
+                    "evidence_id": item.evidence_id,
+                    "tenant_id": item.tenant_id,
+                    "control_code": item.control_code,
+                    "title": item.title,
+                    "source": item.source,
+                    "content_hash": item.content_hash,
+                    "created_at": item.created_at,
+                    "expires_at": item.expires_at,
+                }
+                for item in evidence
+            ],
+            "total": len(evidence),
+        }
+
+    @app.post("/api/v1/iso/risks", status_code=status.HTTP_201_CREATED)
+    def create_iso_risk(
+        body: IsoRiskRequest,
+        request: Request,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        try:
+            risk = configured_iso_service.create_risk(
+                context,
+                title=body.title,
+                owner=body.owner,
+                severity=body.severity,
+                control_code=body.control_code,
+                due_date=body.due_date,
+                correlation_id=request.headers.get("X-Correlation-ID", new_correlation_id()),
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        return asdict(risk)
+
+    @app.get("/api/v1/iso/risks")
+    def list_iso_risks(
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        try:
+            risks = configured_iso_service.list_risks(context)
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        return {"items": [asdict(risk) for risk in risks], "total": len(risks)}
+
+    @app.get("/api/v1/iso/reports")
+    def iso_report(
+        control_code: str | None = None,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        try:
+            return configured_iso_service.report(context, control_code=control_code)
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
 
     @app.get("/api/v1/tenants/{tenant_id}/resources/{resource_id}", response_model=ResourceResponse)
     def read_resource(

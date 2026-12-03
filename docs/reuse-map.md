@@ -173,3 +173,12 @@ alcance de P00.
 | Integridad | Hash encadenado `previous_hash`/`integrity_hash` | Detectar tampering y mantener lectura sin mutación |
 | Sanitización | Redacción central de passwords, tokens, secretos, biometría y payloads | No confiar en cada servicio para filtrar datos sensibles |
 | Consulta y exportación | Endpoints `/api/v1/audit-events` | Aplicar tenant y `audit:read` en backend; no exponer almacenamiento directo |
+
+## P18
+
+| Capacidad | Implementación reutilizada | Decisión |
+|---|---|---|
+| Auditoría y procedencia | `AuditService` / `AuditEventService` de P17 | Vincular informes a conteos de eventos e IDs sin copiar el almacén de auditoría |
+| Matriz ISO | `IsoComplianceService` en `src/compliance/iso.py` | Mantener catálogo explícito de controles solicitados y no inferir certificación |
+| Evidencias | `IsoEvidence` con SHA-256 y expiración | Devolver metadatos, nunca bytes documentales; validar integridad antes de contabilizar |
+| Autorización y segregación | `SecurityContext` de P05/P17 | Requerir scopes ISO y derivar siempre el tenant del token |

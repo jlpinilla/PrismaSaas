@@ -204,6 +204,10 @@ class AuditEventService:
             previous_hash = event.integrity_hash
         return True
 
+    def count_for_tenant(self, tenant_id: str) -> int:
+        """Devuelve procedencia agregada para servicios de cumplimiento internos."""
+        return sum(event.tenant_id == tenant_id for event in self._events)
+
     @classmethod
     def _sanitize_text(cls, value: str) -> str:
         """Evita que nombres de campos sensibles entren en objetivos o resultados."""

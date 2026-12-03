@@ -176,3 +176,13 @@ No se han creado workers, servicios ni repositorios de producto en P00.
 | `AuditEventService.query` / `export` | `src/security_core/core.py` | Consulta páginas y exporta solo eventos del tenant autorizado |
 | `AuditEventService.verify_integrity` | `src/security_core/core.py` | Detecta manipulación de la cadena append-only |
 | `list_audit_events` / `export_audit_events` | `src/api/app.py` | Publica lectura y exportación con `audit:read` |
+
+## P18
+
+| Función | Módulo | Responsabilidad |
+|---|---|---|
+| `IsoComplianceService.list_controls` | `src/compliance/iso.py` | Consulta la matriz de controles ISO seleccionada |
+| `IsoComplianceService.add_evidence` / `verify_evidence` | `src/compliance/iso.py` | Registra evidencias hashadas, caducidad e integridad |
+| `IsoComplianceService.create_risk` / `list_risks` | `src/compliance/iso.py` | Gestiona riesgos tenant-scoped con permisos explícitos |
+| `IsoComplianceService.report` | `src/compliance/iso.py` | Genera indicadores reales con procedencia y disclaimer |
+| Rutas ISO | `src/api/app.py` | Publica controles, riesgos, evidencias e informes versionados |
