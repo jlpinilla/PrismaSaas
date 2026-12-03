@@ -164,3 +164,12 @@ alcance de P00.
 | Entrega temporal | `TemporaryPasswordDelivery` de P15 | Reutilizar canal inyectable; los secretos no entran en resultados ni auditoría |
 | Bajas Microsoft | `UsersService.set_enabled` / `revoke_sessions` | Notificar y ejecutar son acciones separadas con permisos distintos |
 | Devoluciones | `MovementService` de P11 | Reutilizar GLPI, documentos y estados; no crear inventario educativo paralelo |
+
+## P17
+
+| Capacidad | Implementación | Decisión |
+|---|---|---|
+| Eventos comunes | `AuditEventService` en `src/security_core/core.py` | Mantener `AuditService` como fachada compatible para todos los módulos existentes |
+| Integridad | Hash encadenado `previous_hash`/`integrity_hash` | Detectar tampering y mantener lectura sin mutación |
+| Sanitización | Redacción central de passwords, tokens, secretos, biometría y payloads | No confiar en cada servicio para filtrar datos sensibles |
+| Consulta y exportación | Endpoints `/api/v1/audit-events` | Aplicar tenant y `audit:read` en backend; no exponer almacenamiento directo |

@@ -46,7 +46,14 @@ from src.nfc.models import (
     NfcReaderRequest,
 )
 from src.nfc.service import NfcService
-from src.security_core.core import AuditService, RateLimiter, SecurityContext, new_correlation_id
+from src.security_core.core import (
+    AuditEvent,
+    AuditPersistenceError,
+    AuditService,
+    RateLimiter,
+    SecurityContext,
+    new_correlation_id,
+)
 from src.staff.dashboard import StaffExporter, calculate_panel
 from src.staff.models import (
     PasswordResetRequest as StaffPasswordResetRequest,
@@ -139,6 +146,7 @@ def create_app(
     nfc_service: NfcService | None = None,
     alexia_service: AlexiaService | None = None,
     student_service: StudentAccountService | None = None,
+    audit_service: AuditService | None = None,
 ) -> FastAPI:
     """Crea la aplicación con documentación desactivable en producción."""
     app = FastAPI(
@@ -149,34 +157,36 @@ def create_app(
     )
     limiter = RateLimiter(60, 60)
     idempotency: dict[str, JobResponse] = {}
-    configured_staff_service = staff_service or _local_staff_service()
+    shared_audit = audit_service or (staff_service.audit if staff_service is not None else AuditService())
+    configured_staff_service = staff_service or _local_staff_service(shared_audit)
     configured_retirement_service = retirement_service or StaffRetirementService(
         configured_staff_service.users,
         configured_staff_service.audit,
     )
-    configured_asset_service = asset_service or _local_asset_service()
+    configured_asset_service = asset_service or _local_asset_service(shared_audit)
     configured_movement_service = movement_service or MovementService(
         configured_asset_service,
         PrivateDocumentStore(),
-        AuditService(),
+        shared_audit,
     )
-    configured_visit_service = visit_service or _local_visit_service()
-    configured_nfc_service = nfc_service or _local_nfc_service(configured_staff_service.users)
-    configured_alexia_service = alexia_service or _local_alexia_service(configured_staff_service.users)
+    configured_visit_service = visit_service or _local_visit_service(shared_audit)
+    configured_nfc_service = nfc_service or _local_nfc_service(configured_staff_service.users, shared_audit)
+    configured_alexia_service = alexia_service or _local_alexia_service(configured_staff_service.users, shared_audit)
     configured_student_service = student_service or _local_student_service(
         configured_staff_service.users,
         configured_alexia_service,
+        shared_audit,
     )
     configured_password_reset_service = StudentPasswordResetService(
         configured_staff_service.users,
-        AuditService(),
+        shared_audit,
         configured_student_service.delivery,
     )
     configured_offboarding_service = StudentOffboardingService(
         configured_staff_service.users,
         configured_movement_service,
         InMemoryStudentOffboardingNotifier(),
-        AuditService(),
+        shared_audit,
     )
     notifier = InMemorySecureNotifier()
     exporter = StaffExporter()
@@ -207,6 +217,20 @@ def create_app(
     async def problem_handler(request: Request, exc: HTTPException) -> JSONResponse:
         """Transforma errores HTTP en problem+json sanitizado."""
         correlation_id = request.headers.get("X-Correlation-ID", new_correlation_id())
+        try:
+            current = parse_bearer(request.headers.get("Authorization"))
+            if current.tenant_id is not None:
+                shared_audit.record_event(
+                    tenant_id=current.tenant_id,
+                    actor_id=current.subject,
+                    action="api.request.denied",
+                    target=request.url.path,
+                    result=f"failed:{exc.status_code}",
+                    correlation_id=correlation_id,
+                    critical=False,
+                )
+        except (HTTPException, AuditPersistenceError):
+            pass
         return JSONResponse(
             status_code=exc.status_code,
             content={
@@ -221,7 +245,18 @@ def create_app(
 
     def principal(authorization: str | None = Header(default=None)) -> ApiPrincipal:
         """Obtiene el principal exclusivamente del token de autorización."""
-        return parse_bearer(authorization)
+        current = parse_bearer(authorization)
+        if current.tenant_id is not None:
+            shared_audit.record_event(
+                tenant_id=current.tenant_id,
+                actor_id=current.subject,
+                action="authentication.success",
+                target="api",
+                result="completed",
+                correlation_id=new_correlation_id(),
+                critical=False,
+            )
+        return current
 
     def tenant_principal(
         tenant_id: str,
@@ -736,6 +771,72 @@ def create_app(
             raise HTTPException(status_code=403, detail=str(error)) from error
         except LookupError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
+
+    def audit_event_response(event: AuditEvent) -> dict[str, str]:
+        return {
+            "event_id": event.event_id,
+            "tenant_id": event.tenant_id,
+            "actor_id": event.actor_id,
+            "action": event.action,
+            "target": event.target,
+            "result": event.result,
+            "correlation_id": event.correlation_id,
+            "occurred_at": event.occurred_at,
+            "integrity_hash": event.integrity_hash,
+        }
+
+    @app.get("/api/v1/audit-events")
+    def list_audit_events(
+        request: Request,
+        limit: int = 50,
+        cursor: int = 0,
+        action: str | None = None,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> dict[str, object]:
+        """Consulta eventos paginados y aislados por tenant."""
+        try:
+            events, next_cursor = shared_audit.query(context, limit=limit, cursor=cursor, action=action)
+            shared_audit.record_event(
+                tenant_id=context.tenant.tenant_id,
+                actor_id=context.tenant.subject_id,
+                action="audit.events.read",
+                target="audit-events",
+                result="completed",
+                correlation_id=request.headers.get("X-Correlation-ID", new_correlation_id()),
+                critical=False,
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        return {
+            "items": [audit_event_response(event) for event in events],
+            "next_cursor": next_cursor,
+        }
+
+    @app.get("/api/v1/audit-events/export")
+    def export_audit_events(
+        request: Request,
+        limit: int = 100,
+        context: SecurityContext = Depends(staff_context),  # noqa: B008
+    ) -> Response:
+        """Exporta eventos sanitizados con permiso explícito."""
+        try:
+            content = shared_audit.export(context, limit=limit)
+            shared_audit.record_event(
+                tenant_id=context.tenant.tenant_id,
+                actor_id=context.tenant.subject_id,
+                action="audit.events.export",
+                target="audit-events",
+                result="completed",
+                correlation_id=request.headers.get("X-Correlation-ID", new_correlation_id()),
+                critical=False,
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        return Response(
+            content,
+            media_type="text/csv",
+            headers={"Content-Disposition": "attachment; filename=audit-events.csv"},
+        )
 
     @app.get("/api/v1/tenants/{tenant_id}/resources/{resource_id}", response_model=ResourceResponse)
     def read_resource(
@@ -1393,7 +1494,7 @@ def create_app(
     return app
 
 
-def _local_staff_service() -> StaffService:
+def _local_staff_service(audit: AuditService | None = None) -> StaffService:
     """Crea dependencias locales explícitas para pruebas y desarrollo."""
     graph = InMemoryGraphClient({"example.test"})
     plane = ControlPlane()
@@ -1405,11 +1506,10 @@ def _local_staff_service() -> StaffService:
             time.time() + 3600,
         )
     )
-    audit = AuditService()
-    return StaffService(UsersService(graph, "example.test"), plane, audit, "example.test")
+    return StaffService(UsersService(graph, "example.test"), plane, audit or AuditService(), "example.test")
 
 
-def _local_asset_service() -> AssetService:
+def _local_asset_service(audit: AuditService | None = None) -> AssetService:
     """Crea un adaptador GLPI local explícito para pruebas y desarrollo."""
     plane = ControlPlane()
     plane.create_company("tenant-a", "Tenant A")
@@ -1431,10 +1531,10 @@ def _local_asset_service() -> AssetService:
             }
         ]
     )
-    return AssetService(TenantGlpiFactory({"tenant-a": glpi}), plane, AuditService())
+    return AssetService(TenantGlpiFactory({"tenant-a": glpi}), plane, audit or AuditService())
 
 
-def _local_visit_service() -> VisitService:
+def _local_visit_service(audit: AuditService | None = None) -> VisitService:
     """Crea un servicio local explícito para pruebas y desarrollo."""
     plane = ControlPlane()
     plane.create_company("tenant-a", "Tenant A")
@@ -1445,10 +1545,10 @@ def _local_visit_service() -> VisitService:
             time.time() + 3600,
         )
     )
-    return VisitService(plane, AuditService(), centers={"tenant-a": {"center-1"}})
+    return VisitService(plane, audit or AuditService(), centers={"tenant-a": {"center-1"}})
 
 
-def _local_nfc_service(users: UsersService) -> NfcService:
+def _local_nfc_service(users: UsersService, audit: AuditService | None = None) -> NfcService:
     """Crea un catálogo NFC local con clave efímera de pruebas."""
     plane = ControlPlane()
     plane.create_company("tenant-a", "Tenant A")
@@ -1461,14 +1561,14 @@ def _local_nfc_service(users: UsersService) -> NfcService:
     )
     return NfcService(
         plane,
-        AuditService(),
+        audit or AuditService(),
         tenant_keys={"tenant-a": b"local-nfc-key-for-tests"},
         centers={"tenant-a": {"center-1"}},
         users=users,
     )
 
 
-def _local_alexia_service(users: UsersService) -> AlexiaService:
+def _local_alexia_service(users: UsersService, audit: AuditService | None = None) -> AlexiaService:
     """Crea un adaptador Alexia fixture sin conexiones externas."""
     plane = ControlPlane()
     plane.create_company("tenant-a", "Tenant A")
@@ -1498,7 +1598,7 @@ def _local_alexia_service(users: UsersService) -> AlexiaService:
     )
     return AlexiaService(
         plane,
-        AuditService(),
+        audit or AuditService(),
         transport,
         InMemoryCredentialStore({"local-alexia": ("fixture-code", "fixture-check")}),
         configs={("tenant-a", "center-1"): config},
@@ -1506,7 +1606,11 @@ def _local_alexia_service(users: UsersService) -> AlexiaService:
     )
 
 
-def _local_student_service(users: UsersService, alexia: AlexiaService) -> StudentAccountService:
+def _local_student_service(
+    users: UsersService,
+    alexia: AlexiaService,
+    audit: AuditService | None = None,
+) -> StudentAccountService:
     """Crea el orquestador local de alumnado para el MVP y sus pruebas."""
     plane = ControlPlane()
     plane.create_company("tenant-a", "Tenant A")
@@ -1520,7 +1624,7 @@ def _local_student_service(users: UsersService, alexia: AlexiaService) -> Studen
     return StudentAccountService(
         users,
         plane,
-        AuditService(),
+        audit or AuditService(),
         delivery=InMemoryTemporaryPasswordDelivery(),
         alexia=alexia,
         allowed_groups={"tenant-a": {"center-1": {"G1", "G2"}}},

@@ -167,3 +167,12 @@ No se han creado workers, servicios ni repositorios de producto en P00.
 | `StudentPasswordResetService.reset_csv` | `src/students/offboarding.py` | Valida UPN, deduplica filas y rechaza fórmulas antes de crear el trabajo |
 | `StudentOffboardingService.run` | `src/students/offboarding.py` | Separa notificación de acciones Microsoft y coordina devoluciones mediante `MovementService` |
 | Rutas de password reset y offboarding | `src/api/app.py` | Expone resets, trabajos, bajas y reportes tenant-scoped |
+
+## P17
+
+| Función | Módulo | Responsabilidad |
+|---|---|---|
+| `AuditEventService.record_event` / `record` | `src/security_core/core.py` | Registra eventos sanitizados con actor, tenant, resultado, correlación y hash encadenado |
+| `AuditEventService.query` / `export` | `src/security_core/core.py` | Consulta páginas y exporta solo eventos del tenant autorizado |
+| `AuditEventService.verify_integrity` | `src/security_core/core.py` | Detecta manipulación de la cadena append-only |
+| `list_audit_events` / `export_audit_events` | `src/api/app.py` | Publica lectura y exportación con `audit:read` |

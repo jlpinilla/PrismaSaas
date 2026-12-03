@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import secrets
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
@@ -29,24 +32,198 @@ class SecurityContext:
             raise PermissionError("permiso insuficiente")
 
 
-class AuditService:
-    """Registra eventos mínimos con correlation_id sin datos sensibles."""
+class AuditPersistenceError(RuntimeError):
+    """Indica que no se pudo persistir un evento de auditoría."""
 
-    def __init__(self) -> None:
-        """Inicializa un registro de auditoría in-memory para pruebas."""
-        self.events: list[dict[str, str]] = []
 
-    def record(self, context: SecurityContext, action: str, resource: str, correlation_id: str) -> None:
-        """Guarda actor, tenant, acción y recurso sin secretos ni payloads."""
-        self.events.append(
+@dataclass(frozen=True, slots=True)
+class AuditEvent:
+    """Evento de auditoría con encadenamiento de integridad."""
+
+    event_id: str
+    tenant_id: str
+    actor_id: str
+    action: str
+    target: str
+    result: str
+    correlation_id: str
+    occurred_at: str
+    previous_hash: str
+    integrity_hash: str
+
+
+class AuditEventService:
+    """Motor append-only, tenant-scoped y fail-closed para operaciones críticas."""
+
+    _sensitive_tokens = (
+        "password",
+        "secret",
+        "token",
+        "credential",
+        "biometric",
+        "photo",
+        "payload",
+        "content",
+    )
+
+    def __init__(self, *, failure_mode: str = "fail_closed") -> None:
+        """Inicializa almacenamiento efímero; el adaptador persistente es sustituible."""
+        if failure_mode not in {"fail_closed", "fail_safe"}:
+            raise ValueError("política de auditoría no válida")
+        self.failure_mode = failure_mode
+        self._events: list[AuditEvent] = []
+        self._legacy_events: list[dict[str, str]] = []
+        self._next_failure: Exception | None = None
+
+    @property
+    def events(self) -> tuple[dict[str, str], ...]:
+        """Expone una vista inmutable de compatibilidad."""
+        return tuple(dict(event) for event in self._legacy_events)
+
+    def inject_failure(self, error: Exception | None = None) -> None:
+        """Permite probar la política de fallo sin depender de una base externa."""
+        self._next_failure = error or AuditPersistenceError("persistencia de auditoría no disponible")
+
+    def record_event(
+        self,
+        *,
+        tenant_id: str,
+        actor_id: str,
+        action: str,
+        target: str,
+        result: str,
+        correlation_id: str,
+        critical: bool = True,
+    ) -> AuditEvent:
+        """Registra solo campos sanitizados y encadena el hash del evento anterior."""
+        if self._next_failure is not None:
+            error = self._next_failure
+            self._next_failure = None
+            if critical and self.failure_mode == "fail_closed":
+                raise AuditPersistenceError("persistencia de auditoría fallida") from error
+        sanitized_target = self._sanitize_text(target)
+        previous_hash = self._events[-1].integrity_hash if self._events else ""
+        event_data = {
+            "tenant_id": tenant_id,
+            "actor_id": actor_id,
+            "action": self._sanitize_text(action),
+            "target": sanitized_target,
+            "result": self._sanitize_text(result),
+            "correlation_id": correlation_id,
+            "previous_hash": previous_hash,
+        }
+        integrity_hash = hashlib.sha256(self._canonical(event_data)).hexdigest()
+        event = AuditEvent(
+            event_id=secrets.token_hex(16),
+            occurred_at=datetime.now(timezone.utc).isoformat(),
+            integrity_hash=integrity_hash,
+            **event_data,
+        )
+        self._events.append(event)
+        self._legacy_events.append(
             {
-                "correlation_id": correlation_id,
-                "tenant_id": context.tenant.tenant_id,
-                "subject_id": context.tenant.subject_id,
-                "action": action,
-                "resource": resource,
+                "event_id": event.event_id,
+                "correlation_id": event.correlation_id,
+                "tenant_id": event.tenant_id,
+                "subject_id": event.actor_id,
+                "action": event.action,
+                "resource": event.target,
+                "result": event.result,
+                "occurred_at": event.occurred_at,
+                "integrity_hash": event.integrity_hash,
             }
         )
+        return event
+
+    def record(self, context: SecurityContext, action: str, resource: str, correlation_id: str) -> None:
+        """Mantiene la fachada histórica y registra una operación completada."""
+        self.record_event(
+            tenant_id=context.tenant.tenant_id,
+            actor_id=context.tenant.subject_id,
+            action=action,
+            target=resource,
+            result="completed",
+            correlation_id=correlation_id,
+        )
+
+    def query(
+        self,
+        context: SecurityContext,
+        *,
+        limit: int = 50,
+        cursor: int = 0,
+        action: str | None = None,
+    ) -> tuple[list[AuditEvent], int | None]:
+        """Consulta una página del tenant sin permitir modificar eventos."""
+        context.require("audit:read", context.tenant.tenant_id)
+        bounded = max(1, min(limit, 100))
+        events = [
+            event
+            for event in self._events
+            if event.tenant_id == context.tenant.tenant_id and (action is None or event.action == action)
+        ]
+        page = events[max(0, cursor) : max(0, cursor) + bounded]
+        next_cursor = cursor + bounded if cursor + bounded < len(events) else None
+        return page, next_cursor
+
+    def export(self, context: SecurityContext, *, limit: int = 100) -> bytes:
+        """Exporta solo campos sanitizados y autorizados del tenant."""
+        events, _ = self.query(context, limit=limit)
+        lines = ["event_id,occurred_at,actor_id,action,target,result,correlation_id,integrity_hash"]
+        for event in events:
+            values = (
+                event.event_id,
+                event.occurred_at,
+                event.actor_id,
+                event.action,
+                event.target,
+                event.result,
+                event.correlation_id,
+                event.integrity_hash,
+            )
+            lines.append(",".join(self._csv(value) for value in values))
+        return ("\n".join(lines) + "\n").encode("utf-8-sig")
+
+    def verify_integrity(self) -> bool:
+        """Comprueba la cadena completa y detecta manipulación de eventos."""
+        previous_hash = ""
+        for event in self._events:
+            data = {
+                "tenant_id": event.tenant_id,
+                "actor_id": event.actor_id,
+                "action": event.action,
+                "target": event.target,
+                "result": event.result,
+                "correlation_id": event.correlation_id,
+                "previous_hash": previous_hash,
+            }
+            if event.previous_hash != previous_hash or event.integrity_hash != hashlib.sha256(
+                self._canonical(data)
+            ).hexdigest():
+                return False
+            previous_hash = event.integrity_hash
+        return True
+
+    @classmethod
+    def _sanitize_text(cls, value: str) -> str:
+        """Evita que nombres de campos sensibles entren en objetivos o resultados."""
+        text = " ".join(str(value).split())
+        lowered = text.casefold()
+        if any(token in lowered for token in cls._sensitive_tokens):
+            return "[redacted]"
+        return text[:200]
+
+    @staticmethod
+    def _canonical(value: dict[str, str]) -> bytes:
+        return (json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode()
+
+    @staticmethod
+    def _csv(value: str) -> str:
+        return '"' + value.replace('"', '""') + '"'
+
+
+class AuditService(AuditEventService):
+    """Nombre histórico compatible con el motor transversal P17."""
 
 
 @dataclass(frozen=True)

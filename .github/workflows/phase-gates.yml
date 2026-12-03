@@ -175,6 +175,14 @@ jobs:
         run: |
           cp "$CI_RECEIPT_PATH" docs/gates/P16/ci-receipt.json
           python tools/gates/verify_gate.py --phase P16 --strict --require-ci-receipt
+      - name: Create P17 CI receipt
+        run: python tools/gates/create_ci_receipt.py --phase P17 --output "$RUNNER_TEMP/p17-ci-receipt.json"
+      - name: Verify P17 gate
+        env:
+          CI_RECEIPT_PATH: ${{ runner.temp }}/p17-ci-receipt.json
+        run: |
+          cp "$CI_RECEIPT_PATH" docs/gates/P17/ci-receipt.json
+          python tools/gates/verify_gate.py --phase P17 --strict --require-ci-receipt
       - name: Upload gate evidence
         uses: actions/upload-artifact@v4
         with:
@@ -197,3 +205,4 @@ jobs:
             docs/gates/P14/ci-receipt.json
             docs/gates/P15/ci-receipt.json
             docs/gates/P16/ci-receipt.json
+            docs/gates/P17/ci-receipt.json

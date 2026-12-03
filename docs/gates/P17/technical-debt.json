@@ -1,0 +1,22 @@
+{
+  "phase": "P17",
+  "status": "non-blocking",
+  "items": [
+    {
+      "id": "P17-001",
+      "severity": "non-blocking",
+      "description": "El almacenamiento actual es in-memory y debe conectarse a un repositorio append-only con retención operativa.",
+      "scope": "persistence",
+      "owner": "platform",
+      "mitigation": "Implementar adaptador de almacenamiento duradero con permisos de solo escritura para la aplicación."
+    },
+    {
+      "id": "P17-002",
+      "severity": "non-blocking",
+      "description": "Los servicios externos conservan sus adaptadores inyectables de MVP.",
+      "scope": "external-integration",
+      "owner": "platform",
+      "mitigation": "Conectar Graph, GLPI y Alexia productivos al mismo AuditEventService antes de producción."
+    }
+  ]
+}
